@@ -1,0 +1,70 @@
+{
+  "id": "ss-wf-01-order-processing",
+  "name": "ShopSphere WF1 — Order Processing",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shopsphere/order-processing",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wf1-webhook",
+      "name": "Order Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "shopsphere-order-processing"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nreturn [{\n  json: {\n    orderNumber: body.orderNumber || 'SS-IN-DEMO',\n    recipient: body.customerEmail || 'customer@shopsphere.in',\n    totalInr: body.totalInr || 0,\n    paymentStatus: body.paymentStatus || 'Successful',\n    status: body.paymentStatus === 'Failed' ? 'Payment Failed' : 'Confirmed',\n    validatedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "wf1-validate",
+      "name": "Validate Order & Payment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/api/n8n/callbacks/notification-log",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ orderNumber: $json.orderNumber, recipient: $json.recipient, status: $json.status }) }}",
+        "options": {}
+      },
+      "id": "wf1-notify",
+      "name": "Record Notification Callback",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'confirmed', workflowId: 'ss-wf-01-order-processing', executionId: $execution.id, deliveryStatus: $json.deliveryStatus || 'simulated_logged' }) }}",
+        "options": {}
+      },
+      "id": "wf1-respond",
+      "name": "Respond to Backend",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [960, 300]
+    }
+  ],
+  "connections": {
+    "Order Webhook": {
+      "main": [[{ "node": "Validate Order & Payment", "type": "main", "index": 0 }]]
+    },
+    "Validate Order & Payment": {
+      "main": [[{ "node": "Record Notification Callback", "type": "main", "index": 0 }]]
+    },
+    "Record Notification Callback": {
+      "main": [[{ "node": "Respond to Backend", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}

@@ -1,0 +1,57 @@
+{
+  "id": "ss-wf-04-customer-notifications",
+  "name": "ShopSphere WF4 — Customer Notifications",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shopsphere/customer-notifications",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wf4-webhook",
+      "name": "Notification Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "shopsphere-customer-notifications"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/api/n8n/callbacks/notification-log",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      },
+      "id": "wf4-log",
+      "name": "Log Simulated Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'logged', workflowId: 'ss-wf-04-customer-notifications', executionId: $execution.id, deliveryStatus: $json.deliveryStatus || 'simulated_logged' }) }}",
+        "options": {}
+      },
+      "id": "wf4-respond",
+      "name": "Respond to Backend",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [760, 300]
+    }
+  ],
+  "connections": {
+    "Notification Webhook": {
+      "main": [[{ "node": "Log Simulated Notification", "type": "main", "index": 0 }]]
+    },
+    "Log Simulated Notification": {
+      "main": [[{ "node": "Respond to Backend", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}

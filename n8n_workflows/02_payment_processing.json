@@ -1,0 +1,52 @@
+{
+  "id": "ss-wf-02-payment-processing",
+  "name": "ShopSphere WF2 — Payment Processing",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shopsphere/payment-processing",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wf2-webhook",
+      "name": "Payment Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "shopsphere-payment-processing"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst amountInr = Number(body.amountInr || 0);\nreturn [{\n  json: {\n    orderNumber: body.orderNumber || 'SS-IN-DEMO',\n    transactionRef: body.transactionRef || 'TXN-IN-SIM',\n    amountInr,\n    method: body.method || 'UPI',\n    status: body.status || 'Successful',\n    verified: Boolean(body.orderNumber && amountInr >= 0)\n  }\n}];"
+      },
+      "id": "wf2-validate",
+      "name": "Validate Payment Ledger",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'recorded', workflowId: 'ss-wf-02-payment-processing', executionId: $execution.id, paymentStatus: $json.status, transactionRef: $json.transactionRef }) }}",
+        "options": {}
+      },
+      "id": "wf2-respond",
+      "name": "Respond to Backend",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [760, 300]
+    }
+  ],
+  "connections": {
+    "Payment Webhook": {
+      "main": [[{ "node": "Validate Payment Ledger", "type": "main", "index": 0 }]]
+    },
+    "Validate Payment Ledger": {
+      "main": [[{ "node": "Respond to Backend", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}

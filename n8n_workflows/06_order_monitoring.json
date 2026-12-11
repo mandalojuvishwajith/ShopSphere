@@ -1,0 +1,57 @@
+{
+  "id": "ss-wf-06-order-monitoring",
+  "name": "ShopSphere WF6 — Order Monitoring",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shopsphere/order-monitoring",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wf6-webhook",
+      "name": "Monitoring Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "shopsphere-order-monitoring"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/api/n8n/callbacks/order-monitor",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {}
+      },
+      "id": "wf6-scan",
+      "name": "Scan Order Anomalies",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'scanned', workflowId: 'ss-wf-06-order-monitoring', executionId: $execution.id, anomalyCount: $json.anomalyCount || 0 }) }}",
+        "options": {}
+      },
+      "id": "wf6-respond",
+      "name": "Respond to Backend",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [760, 300]
+    }
+  ],
+  "connections": {
+    "Monitoring Webhook": {
+      "main": [[{ "node": "Scan Order Anomalies", "type": "main", "index": 0 }]]
+    },
+    "Scan Order Anomalies": {
+      "main": [[{ "node": "Respond to Backend", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}

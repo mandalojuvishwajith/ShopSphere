@@ -1,0 +1,52 @@
+{
+  "id": "ss-wf-05-ai-customer-support",
+  "name": "ShopSphere WF5 — AI Customer Support",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shopsphere/ai-customer-support",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wf5-webhook",
+      "name": "Support Telemetry Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "shopsphere-ai-customer-support"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nreturn [{\n  json: {\n    userEmail: body.userEmail || 'guest',\n    injectionFlagged: Boolean(body.injectionFlagged),\n    mode: body.mode || 'deterministic_fallback',\n    auditedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "wf5-audit",
+      "name": "Audit Guardrail Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'audited', workflowId: 'ss-wf-05-ai-customer-support', executionId: $execution.id, injectionFlagged: $json.injectionFlagged }) }}",
+        "options": {}
+      },
+      "id": "wf5-respond",
+      "name": "Respond to Backend",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [760, 300]
+    }
+  ],
+  "connections": {
+    "Support Telemetry Webhook": {
+      "main": [[{ "node": "Audit Guardrail Event", "type": "main", "index": 0 }]]
+    },
+    "Audit Guardrail Event": {
+      "main": [[{ "node": "Respond to Backend", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}
