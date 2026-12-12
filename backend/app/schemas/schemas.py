@@ -1,6 +1,6 @@
 import re
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 
 INDIAN_MOBILE_RE = re.compile(r"^\+91[6-9]\d{9}$")
@@ -21,6 +21,7 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     phone: str = Field(min_length=10, max_length=20)
     password: str = Field(min_length=8, max_length=128)
+    confirmPassword: Optional[str] = Field(default=None, min_length=8, max_length=128)
 
     @field_validator("phone")
     @classmethod
@@ -29,6 +30,19 @@ class RegisterRequest(BaseModel):
         if not INDIAN_MOBILE_RE.match(norm):
             raise ValueError("Enter a valid Indian mobile number (+91 followed by 10 digits).")
         return norm
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_length(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must not exceed 72 UTF-8 bytes.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_passwords_match(self):
+        if self.confirmPassword is not None and self.password != self.confirmPassword:
+            raise ValueError("Password and confirm password do not match.")
+        return self
 
 
 class LoginRequest(BaseModel):
@@ -149,6 +163,23 @@ class ProductCreateRequest(BaseModel):
     description: str = Field(min_length=10)
 
 
+class ProductUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    tagline: Optional[str] = Field(default=None, min_length=4, max_length=260)
+    category: Optional[str] = None
+    price: Optional[int] = Field(default=None, ge=1)
+    compareAtPrice: Optional[int] = Field(default=None, ge=1)
+    badge: Optional[str] = None
+    stock: Optional[int] = Field(default=None, ge=0)
+    heroImage: Optional[str] = None
+    description: Optional[str] = Field(default=None, min_length=10)
+
+
+class UserManageRequest(BaseModel):
+    isActive: Optional[bool] = None
+    tier: Optional[str] = Field(default=None, min_length=2, max_length=60)
+
+
 class OrderStatusUpdateRequest(BaseModel):
     status: Literal["Processing", "Confirmed", "Packed", "In Transit", "Delivered", "Cancelled", "Payment Failed"]
 
@@ -160,6 +191,20 @@ class SupportChatRequest(BaseModel):
 
 class WorkflowTriggerRequest(BaseModel):
     payload: Dict[str, Any] = Field(default_factory=dict)
+
+
+class NotificationCallbackRequest(BaseModel):
+    orderNumber: str = Field(min_length=1, max_length=40)
+    recipient: str = Field(min_length=3, max_length=180)
+    status: str = Field(min_length=1, max_length=40)
+
+    @field_validator("orderNumber", "recipient", "status")
+    @classmethod
+    def reject_blank_callback_values(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("This value cannot be blank.")
+        return normalized
 
 
 class SecurityLabRunRequest(BaseModel):

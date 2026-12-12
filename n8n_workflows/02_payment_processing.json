@@ -6,6 +6,7 @@
     {
       "parameters": {
         "httpMethod": "POST",
+        "authentication": "headerAuth",
         "path": "shopsphere/payment-processing",
         "responseMode": "responseNode",
         "options": {}
@@ -19,7 +20,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst amountInr = Number(body.amountInr || 0);\nreturn [{\n  json: {\n    orderNumber: body.orderNumber || 'SS-IN-DEMO',\n    transactionRef: body.transactionRef || 'TXN-IN-SIM',\n    amountInr,\n    method: body.method || 'UPI',\n    status: body.status || 'Successful',\n    verified: Boolean(body.orderNumber && amountInr >= 0)\n  }\n}];"
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst amountInr = Number(body.amountInr);\nconst methods = ['UPI', 'DEBIT_CARD', 'CREDIT_CARD', 'COD'];\nconst statuses = ['Pending', 'Successful', 'Failed', 'Refunded'];\nif (!body.orderNumber || !body.transactionRef || !Number.isFinite(amountInr) || amountInr <= 0 || !methods.includes(body.method) || !statuses.includes(body.status)) {\n  throw new Error('Valid order, transaction, amount, method, and status are required.');\n}\nreturn [{\n  json: {\n    orderNumber: String(body.orderNumber),\n    transactionRef: String(body.transactionRef),\n    amountInr,\n    method: body.method,\n    status: body.status,\n    verified: true\n  }\n}];"
       },
       "id": "wf2-validate",
       "name": "Validate Payment Ledger",
@@ -30,7 +31,7 @@
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({ status: 'recorded', workflowId: 'ss-wf-02-payment-processing', executionId: $execution.id, paymentStatus: $json.status, transactionRef: $json.transactionRef }) }}",
+        "responseBody": "={{ JSON.stringify({ status: 'validated', workflowId: 'ss-wf-02-payment-processing', executionId: $execution.id, paymentStatus: $json.status, transactionRef: $json.transactionRef }) }}",
         "options": {}
       },
       "id": "wf2-respond",

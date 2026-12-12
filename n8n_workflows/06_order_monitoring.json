@@ -6,6 +6,7 @@
     {
       "parameters": {
         "httpMethod": "POST",
+        "authentication": "headerAuth",
         "path": "shopsphere/order-monitoring",
         "responseMode": "responseNode",
         "options": {}
@@ -20,10 +21,19 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://127.0.0.1:8000/api/n8n/callbacks/order-monitor",
+        "url": "={{ ($vars.SHOPSPHERE_API_BASE_URL || $env.SHOPSPHERE_API_BASE_URL).replace(/\\/$/, '') + '/api/n8n/callbacks/order-monitor' }}",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-ShopSphere-Webhook-Secret",
+              "value": "={{ $vars.SHOPSPHERE_N8N_WEBHOOK_SECRET || $env.SHOPSPHERE_N8N_WEBHOOK_SECRET || '' }}"
+            }
+          ]
+        },
         "options": {}
       },
       "id": "wf6-scan",

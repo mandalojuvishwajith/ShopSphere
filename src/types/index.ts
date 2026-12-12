@@ -23,6 +23,7 @@ export interface AuthUser {
   phone: string;
   role: UserRole;
   tier: string;
+  isActive?: boolean;
   createdAt?: string;
 }
 

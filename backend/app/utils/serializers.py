@@ -18,6 +18,7 @@ def serialize_user(user: User) -> Dict[str, Any]:
         "phone": user.phone,
         "role": user.role,
         "tier": user.tier,
+        "isActive": user.is_active,
         "createdAt": user.created_at.isoformat() if user.created_at else "",
     }
 

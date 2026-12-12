@@ -20,6 +20,8 @@ import { CheckoutPage } from './pages/CheckoutPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { SecurityLabPage } from './pages/SecurityLabPage';
 import { LoginPage } from './pages/LoginPage';
+import { AdminLoginPage } from './pages/AdminLoginPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 
 const PageWrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <motion.main
@@ -116,6 +118,14 @@ const AppRoutes: React.FC = () => {
               }
             />
             <Route
+              path="/admin/login"
+              element={
+                <PageWrapper>
+                  <AdminLoginPage />
+                </PageWrapper>
+              }
+            />
+            <Route
               path="/account"
               element={
                 <ProtectedRoute>
@@ -159,7 +169,7 @@ const AppRoutes: React.FC = () => {
               path="*"
               element={
                 <PageWrapper>
-                  <HomePage />
+                  <NotFoundPage />
                 </PageWrapper>
               }
             />

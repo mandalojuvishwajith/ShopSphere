@@ -1,4 +1,6 @@
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models.entities import Address, AuditLog, Cart, User
@@ -9,9 +11,11 @@ from ..schemas.schemas import (
     RegisterRequest,
 )
 from ..security.auth import (
+    bearer_scheme,
     create_access_token,
     get_current_user,
     hash_password,
+    revoke_token,
     verify_password,
 )
 from ..utils.serializers import serialize_user
@@ -22,7 +26,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)):
-    existing = db.query(User).filter(User.email == payload.email.lower()).first()
+    existing = db.query(User).filter(User.email == payload.email.lower().strip()).first()
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -68,6 +72,11 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has been deactivated. Contact support.",
+        )
 
     db.add(
         AuditLog(
@@ -87,14 +96,66 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     }
 
 
+@router.post("/admin/login")
+def admin_login(payload: LoginRequest, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == payload.email.lower().strip()).first()
+    if not user or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid administrator email or password.",
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator account is inactive.",
+        )
+    if user.role != "admin":
+        db.add(
+            AuditLog(
+                actor=user.email,
+                action="ADMIN_LOGIN_DENIED",
+                target=f"user:{user.id}",
+                detail="Customer attempted admin portal login",
+            )
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges required. Customer accounts cannot access the admin portal.",
+        )
+
+    db.add(
+        AuditLog(
+            actor=user.email,
+            action="ADMIN_LOGIN",
+            target=f"user:{user.id}",
+            detail="Verified administrator session started",
+        )
+    )
+    db.commit()
+
+    token = create_access_token(user)
+    return {
+        "accessToken": token,
+        "tokenType": "bearer",
+        "user": serialize_user(user),
+    }
+
+
 @router.post("/logout")
-def logout(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def logout(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if credentials and credentials.credentials:
+        revoke_token(db, credentials.credentials, current_user.id)
     db.add(
         AuditLog(
             actor=current_user.email,
             action="USER_LOGOUT",
             target=f"user:{current_user.id}",
-            detail="User logged out",
+            detail=f"Session signed out and token revoked (role={current_user.role})",
         )
     )
     db.commit()

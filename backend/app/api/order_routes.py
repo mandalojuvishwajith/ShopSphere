@@ -1,12 +1,13 @@
+from collections import defaultdict
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from ..automation.n8n_client import trigger_n8n_workflow
 from ..database import get_db
-from ..models.entities import Order, Payment, User
+from ..models.entities import Cart, CartItem, Inventory, Order, Payment, User
 from ..schemas.schemas import PaymentProcessRequest, PlaceOrderRequest
 from ..security.auth import get_current_user
 from ..services.order_service import create_order_atomic
-from ..services.payment_service import execute_simulated_payment
+from ..services.payment_service import execute_simulated_payment, validate_submitted_payment_details
 from ..utils.serializers import serialize_execution, serialize_order
 
 
@@ -153,15 +154,55 @@ def retry_simulated_payment(
             detail="Payment has already been settled for this order.",
         )
 
-    payment = execute_simulated_payment(
-        db=db,
-        order=order,
+    validate_submitted_payment_details(
         method=payload.paymentMethod,
         upi_id=payload.upiId,
         card_last4=payload.cardLast4,
-        simulate_outcome=payload.simulateOutcome or "auto",
     )
-    db.commit()
+
+    had_settled_or_cod = any(p.status in ("Successful", "Pending") for p in order.payments)
+    inventory_to_deduct: list[tuple[Inventory, int]] = []
+    if not had_settled_or_cod:
+        qty_by_product: dict[str, int] = defaultdict(int)
+        for item in order.items:
+            qty_by_product[item.product_id] += item.quantity
+        for product_id in sorted(qty_by_product):
+            requested = qty_by_product[product_id]
+            inv = (
+                db.query(Inventory)
+                .filter(Inventory.product_id == product_id)
+                .with_for_update()
+                .first()
+            )
+            available = inv.quantity if inv else 0
+            if available < requested:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Insufficient stock to retry payment for {product_id}: requested {requested}, available {available}.",
+                )
+            if inv is not None:
+                inventory_to_deduct.append((inv, requested))
+
+    try:
+        payment = execute_simulated_payment(
+            db=db,
+            order=order,
+            method=payload.paymentMethod,
+            upi_id=payload.upiId,
+            card_last4=payload.cardLast4,
+            simulate_outcome=payload.simulateOutcome or "auto",
+        )
+        if not had_settled_or_cod and payment.status in ("Successful", "Pending"):
+            for inv, requested in inventory_to_deduct:
+                inv.quantity -= requested
+            user_cart = db.query(Cart).filter(Cart.user_id == current_user.id).first()
+            if user_cart:
+                db.query(CartItem).filter(CartItem.cart_id == user_cart.id).delete()
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
     db.refresh(order)
     db.refresh(payment)
 

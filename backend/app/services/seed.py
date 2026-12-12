@@ -1,4 +1,6 @@
 from sqlalchemy.orm import Session
+from ..config import settings
+from ..database import Base, SessionLocal, engine
 from ..models.entities import (
     Address,
     AuditLog,
@@ -448,7 +450,7 @@ SEED_PRODUCTS = [
 ]
 
 
-def seed_database(db: Session) -> None:
+def seed_database(db: Session, include_demo_data: bool = True) -> None:
     if db.query(Category).count() == 0:
         for cat_data in SEED_CATEGORIES:
             db.add(Category(**cat_data))
@@ -456,8 +458,9 @@ def seed_database(db: Session) -> None:
 
     if db.query(Product).count() == 0:
         for prod_data in SEED_PRODUCTS:
-            stock_qty = prod_data.pop("stock")
-            product = Product(**prod_data)
+            prod_copy = dict(prod_data)
+            stock_qty = prod_copy.pop("stock")
+            product = Product(**prod_copy)
             db.add(product)
             db.flush()
             db.add(
@@ -469,14 +472,20 @@ def seed_database(db: Session) -> None:
             )
         db.flush()
 
-    # Seed Customer & Admin users
-    customer = db.query(User).filter(User.email == "aarav.sharma@shopsphere.in").first()
-    if not customer:
+    if not include_demo_data:
+        db.commit()
+        return
+
+    customer = None
+    demo_email = settings.DEMO_CUSTOMER_EMAIL.strip().lower()
+    if demo_email:
+        customer = db.query(User).filter(User.email == demo_email).first()
+    if not customer and demo_email and settings.DEMO_CUSTOMER_PASSWORD:
         customer = User(
             name="Aarav Sharma",
-            email="aarav.sharma@shopsphere.in",
+            email=demo_email,
             phone="+919820145678",
-            password_hash=hash_password("SphereCust#2026"),
+            password_hash=hash_password(settings.DEMO_CUSTOMER_PASSWORD),
             role="customer",
             tier="Sphere Studio India",
         )
@@ -499,13 +508,14 @@ def seed_database(db: Session) -> None:
             )
         )
 
-    admin = db.query(User).filter(User.email == "admin@shopsphere.in").first()
-    if not admin:
+    admin_email = settings.ADMIN_EMAIL.strip().lower()
+    admin = db.query(User).filter(User.email == admin_email).first() if admin_email else None
+    if not admin and admin_email and settings.ADMIN_PASSWORD:
         admin = User(
-            name="Diya Nair (Admin)",
-            email="admin@shopsphere.in",
-            phone="+919845011223",
-            password_hash=hash_password("SphereAdmin#2026"),
+            name=settings.ADMIN_NAME,
+            email=admin_email,
+            phone=settings.ADMIN_PHONE,
+            password_hash=hash_password(settings.ADMIN_PASSWORD),
             role="admin",
             tier="Platform Administrator",
         )
@@ -514,7 +524,7 @@ def seed_database(db: Session) -> None:
         db.add(Cart(user_id=admin.id))
 
     # Seed sample reviews
-    if db.query(Review).count() == 0:
+    if customer and db.query(Review).count() == 0:
         db.add_all(
             [
                 Review(
@@ -545,7 +555,7 @@ def seed_database(db: Session) -> None:
         )
 
     # Seed initial persisted orders for realistic Purchase History & Analytics
-    if db.query(Order).count() == 0:
+    if customer and db.query(Order).count() == 0:
         o1 = Order(
             order_number="SS-IN-2026-8841",
             user_id=customer.id,
@@ -666,3 +676,21 @@ def seed_database(db: Session) -> None:
         )
 
     db.commit()
+
+
+def main() -> None:
+    if not settings.SEED_DATABASE:
+        raise SystemExit("Set SEED_DATABASE=true to explicitly enable database seeding.")
+
+    if settings.ENVIRONMENT.strip().lower() != "production":
+        Base.metadata.create_all(bind=engine)
+
+    with SessionLocal() as db:
+        seed_database(
+            db,
+            include_demo_data=settings.ENVIRONMENT.strip().lower() != "production",
+        )
+
+
+if __name__ == "__main__":
+    main()

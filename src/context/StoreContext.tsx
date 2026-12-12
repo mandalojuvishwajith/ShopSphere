@@ -1,9 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { apiRequest, ApiError } from '../api/client';
-import { SEED_PRODUCTS } from '../data/catalog';
 import {
   AutomationExecution,
   BagItem,
+  Collection,
   IndianAddress,
   IndianPaymentMethod,
   OrderRecord,
@@ -43,9 +43,14 @@ interface PlaceOrderResult {
 interface StoreContextValue {
   products: Product[];
   loadingProducts: boolean;
+  productsError: string | null;
+  categories: Collection[];
+  loadingCategories: boolean;
+  categoriesError: string | null;
   bag: BagItem[];
   wishlistIds: string[];
   orders: OrderRecord[];
+  ordersError: string | null;
   isBagOpen: boolean;
   isSearchOpen: boolean;
   toast: ToastState | null;
@@ -54,7 +59,9 @@ interface StoreContextValue {
   setIsBagOpen: (open: boolean) => void;
   setIsSearchOpen: (open: boolean) => void;
   refreshProducts: () => Promise<void>;
+  refreshCategories: () => Promise<void>;
   refreshOrders: () => Promise<void>;
+  refreshBag: () => Promise<void>;
   addToBag: (productId: string, finishId?: string, capacity?: string, quantity?: number) => Promise<void>;
   removeFromBag: (productId: string, finishId: string, capacity?: string) => Promise<void>;
   updateQuantity: (
@@ -85,13 +92,18 @@ function readStorage<T>(key: string, fallback: T): T {
 
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated } = useAuth();
-  const [products, setProducts] = useState<Product[]>(SEED_PRODUCTS);
+  const [products, setProducts] = useState<Product[]>([]);
   const [loadingProducts, setLoadingProducts] = useState<boolean>(true);
+  const [productsError, setProductsError] = useState<string | null>(null);
+  const [categories, setCategories] = useState<Collection[]>([]);
+  const [loadingCategories, setLoadingCategories] = useState<boolean>(true);
+  const [categoriesError, setCategoriesError] = useState<string | null>(null);
   const [bag, setBag] = useState<BagItem[]>(() => readStorage<BagItem[]>(GUEST_BAG_KEY, []));
   const [wishlistIds, setWishlistIds] = useState<string[]>(() =>
     readStorage<string[]>(GUEST_FAV_KEY, [])
   );
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
   const [isBagOpen, setIsBagOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -108,35 +120,72 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const refreshProducts = useCallback(async () => {
+    setLoadingProducts(true);
+    setProductsError(null);
     try {
       const res = await apiRequest<{ products: Product[] }>('/api/products');
       setProducts(res.products);
-    } catch {
-      // keep initial catalog snapshot if backend offline during static build preview
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load products from backend';
+      setProductsError(msg);
+      showToast('Catalogue Load Failed', msg, 'error');
     } finally {
       setLoadingProducts(false);
+    }
+  }, [showToast]);
+
+  const refreshCategories = useCallback(async () => {
+    setLoadingCategories(true);
+    setCategoriesError(null);
+    try {
+      const res = await apiRequest<{ categories: Collection[] }>('/api/categories');
+      setCategories(res.categories);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load categories from backend';
+      setCategoriesError(msg);
+    } finally {
+      setLoadingCategories(false);
     }
   }, []);
 
   const refreshOrders = useCallback(async () => {
     if (!isAuthenticated) {
       setOrders([]);
+      setOrdersError(null);
       return;
     }
+    setOrdersError(null);
     try {
       const res = await apiRequest<{ orders: OrderRecord[] }>('/api/orders');
       setOrders(res.orders);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load orders';
+      setOrdersError(msg);
+      showToast('Orders Load Failed', msg, 'error');
+    }
+  }, [isAuthenticated, showToast]);
+
+  const refreshBag = useCallback(async () => {
+    if (!isAuthenticated) {
+      setBag(readStorage<BagItem[]>(GUEST_BAG_KEY, []));
+      return;
+    }
+    try {
+      const bagRes = await apiRequest<{ items: BagItem[] }>('/api/bag');
+      setBag(bagRes.items);
     } catch {
-      setOrders([]);
+      // keep current bag state if sync fails transiently
     }
   }, [isAuthenticated]);
 
   const syncUserState = useCallback(async () => {
     if (!isAuthenticated) return;
     try {
-      // Merge any guest bag items into authenticated backend bag
+      // Merge any guest bag items into authenticated backend bag, retaining items on transient failures
       const guestBag = readStorage<BagItem[]>(GUEST_BAG_KEY, []);
       if (guestBag.length > 0) {
+        const remainingGuestBag: BagItem[] = [];
+        let bagMergeFailures = 0;
         for (const item of guestBag) {
           try {
             await apiRequest('/api/bag/items', {
@@ -148,11 +197,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 quantity: item.quantity,
               }),
             });
-          } catch {
-            // ignore stock error on stale guest item
+          } catch (err) {
+            // Keep items if transient failure; drop only if product no longer exists or stock exhausted (404/409)
+            if (!(err instanceof ApiError && (err.status === 404 || err.status === 409))) {
+              remainingGuestBag.push(item);
+            }
+            bagMergeFailures += 1;
           }
         }
-        localStorage.removeItem(GUEST_BAG_KEY);
+        try {
+          if (remainingGuestBag.length > 0) {
+            localStorage.setItem(GUEST_BAG_KEY, JSON.stringify(remainingGuestBag));
+          } else {
+            localStorage.removeItem(GUEST_BAG_KEY);
+          }
+        } catch {
+          // ignore storage restriction
+        }
+        if (bagMergeFailures > 0) {
+          showToast(
+            'Bag Sync Notice',
+            `${bagMergeFailures} guest bag item(s) could not be merged cleanly.`,
+            'error'
+          );
+        }
       }
 
       const [bagRes, favRes, ordRes] = await Promise.all([
@@ -161,16 +229,62 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         apiRequest<{ orders: OrderRecord[] }>('/api/orders'),
       ]);
       setBag(bagRes.items);
-      setWishlistIds(favRes.productIds);
       setOrders(ordRes.orders);
-    } catch {
-      // handled gracefully
+      setOrdersError(null);
+
+      // Synchronize guest wishlist items without toggling off existing authenticated favourites
+      const guestFavs = Array.from(new Set(readStorage<string[]>(GUEST_FAV_KEY, [])));
+      let finalWishlistIds = favRes.productIds;
+      if (guestFavs.length > 0) {
+        const existingSet = new Set(favRes.productIds);
+        const missingIds = guestFavs.filter((id) => !existingSet.has(id));
+        const remainingGuestFavs: string[] = [];
+        let favSyncFailures = 0;
+
+        for (const productId of missingIds) {
+          try {
+            const toggleRes = await apiRequest<{ saved: boolean; productIds: string[] }>(
+              `/api/favourites/${encodeURIComponent(productId)}`,
+              { method: 'POST' }
+            );
+            finalWishlistIds = toggleRes.productIds;
+          } catch (err) {
+            if (!(err instanceof ApiError && err.status === 404)) {
+              remainingGuestFavs.push(productId);
+            }
+            favSyncFailures += 1;
+          }
+        }
+
+        try {
+          if (remainingGuestFavs.length > 0) {
+            localStorage.setItem(GUEST_FAV_KEY, JSON.stringify(remainingGuestFavs));
+          } else {
+            localStorage.removeItem(GUEST_FAV_KEY);
+          }
+        } catch {
+          // ignore storage restriction
+        }
+
+        if (favSyncFailures > 0) {
+          showToast(
+            'Wishlist Sync Error',
+            `${favSyncFailures} saved item(s) could not be synchronized.`,
+            'error'
+          );
+        }
+      }
+      setWishlistIds(finalWishlistIds);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to synchronize account data';
+      showToast('Account Sync Failed', msg, 'error');
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, showToast]);
 
   useEffect(() => {
     refreshProducts();
-  }, [refreshProducts]);
+    refreshCategories();
+  }, [refreshProducts, refreshCategories]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -266,10 +380,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             (i.capacity || undefined) === (capacity || undefined)
         );
         if (target?.id) {
-          const res = await apiRequest<{ items: BagItem[] }>(`/api/bag/items/${target.id}`, {
-            method: 'DELETE',
-          });
-          setBag(res.items);
+          try {
+            const res = await apiRequest<{ items: BagItem[] }>(`/api/bag/items/${target.id}`, {
+              method: 'DELETE',
+            });
+            setBag(res.items);
+          } catch (err) {
+            const msg = err instanceof ApiError ? err.message : 'Unable to remove item from Bag';
+            showToast('Remove Item Failed', msg, 'error');
+          }
           return;
         }
       }
@@ -284,7 +403,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         )
       );
     },
-    [bag, isAuthenticated]
+    [bag, isAuthenticated, showToast]
   );
 
   const updateQuantity = useCallback(
@@ -392,14 +511,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      await Promise.all([refreshProducts(), refreshOrders()]);
-      const bagRes = await apiRequest<{ items: BagItem[] }>('/api/bag');
-      setBag(bagRes.items);
+      await Promise.allSettled([refreshProducts(), refreshOrders(), refreshBag()]);
       if (res.payment.status === 'Failed') {
         showToast(
           'Simulated Payment Failed',
           `Order ${res.order.orderNumber} recorded as Payment Failed`,
           'error'
+        );
+      } else if (res.payment.status === 'Pending') {
+        showToast(
+          'Order Confirmed (COD)',
+          `Reference ${res.order.orderNumber} — Payment Pending on delivery`
         );
       } else {
         showToast(
@@ -409,16 +531,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       return res;
     },
-    [refreshOrders, refreshProducts, showToast]
+    [refreshBag, refreshOrders, refreshProducts, showToast]
   );
 
   const value = useMemo(
     () => ({
       products,
       loadingProducts,
+      productsError,
+      categories,
+      loadingCategories,
+      categoriesError,
       bag,
       wishlistIds,
       orders,
+      ordersError,
       isBagOpen,
       isSearchOpen,
       toast,
@@ -427,7 +554,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setIsBagOpen,
       setIsSearchOpen,
       refreshProducts,
+      refreshCategories,
       refreshOrders,
+      refreshBag,
       addToBag,
       removeFromBag,
       updateQuantity,
@@ -439,16 +568,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [
       products,
       loadingProducts,
+      productsError,
+      categories,
+      loadingCategories,
+      categoriesError,
       bag,
       wishlistIds,
       orders,
+      ordersError,
       isBagOpen,
       isSearchOpen,
       toast,
       bagCount,
       bagSubtotal,
       refreshProducts,
+      refreshCategories,
       refreshOrders,
+      refreshBag,
       addToBag,
       removeFromBag,
       updateQuantity,

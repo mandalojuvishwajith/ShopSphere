@@ -14,6 +14,7 @@ from ..models.entities import (
     Inventory,
     NotificationLog,
     Order,
+    OrderItem,
     Payment,
     Product,
     User,
@@ -21,7 +22,9 @@ from ..models.entities import (
 from ..schemas.schemas import (
     OrderStatusUpdateRequest,
     ProductCreateRequest,
+    ProductUpdateRequest,
     StockAdjustRequest,
+    UserManageRequest,
     WorkflowTriggerRequest,
 )
 from ..security.auth import require_admin
@@ -43,7 +46,12 @@ def get_admin_analytics(
 ):
     orders = db.query(Order).options(joinedload(Order.payments)).order_by(Order.created_at.asc()).all()
     payments = db.query(Payment).all()
-    products = db.query(Product).options(joinedload(Product.inventory), joinedload(Product.category_rel)).all()
+    products = (
+        db.query(Product)
+        .options(joinedload(Product.inventory), joinedload(Product.category_rel))
+        .filter(Product.is_active == True)  # noqa: E712
+        .all()
+    )
     customers_count = db.query(User).filter(User.role == "customer").count()
 
     paid_orders = [o for o in orders if o.status != "Payment Failed" and o.status != "Cancelled"]
@@ -161,6 +169,89 @@ def create_product(
     return {"product": serialize_product(reloaded)}
 
 
+@router.patch("/products/{product_id}")
+def update_product(
+    product_id: str,
+    payload: ProductUpdateRequest,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    prod = (
+        db.query(Product)
+        .options(joinedload(Product.category_rel), joinedload(Product.inventory), joinedload(Product.reviews))
+        .filter(Product.id == product_id, Product.is_active == True)  # noqa: E712
+        .first()
+    )
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found.")
+
+    if payload.category is not None:
+        cat = db.query(Category).filter(Category.slug.ilike(payload.category.strip())).first()
+        if not cat:
+            raise HTTPException(status_code=404, detail=f"Category '{payload.category}' not found.")
+        prod.category_id = cat.id
+
+    if payload.name is not None:
+        prod.name = payload.name.strip()
+    if payload.tagline is not None:
+        prod.tagline = payload.tagline.strip()
+    if payload.price is not None:
+        prod.price = payload.price
+    if "compareAtPrice" in payload.model_fields_set:
+        prod.compare_at_price = payload.compareAtPrice
+    if payload.badge is not None:
+        prod.badge = payload.badge.strip() or None
+    if payload.heroImage is not None:
+        prod.hero_image = payload.heroImage.strip()
+    if payload.description is not None:
+        prod.description = payload.description.strip()
+    if payload.stock is not None and prod.inventory:
+        prod.inventory.quantity = payload.stock
+
+    db.add(
+        AuditLog(
+            actor=admin_user.email,
+            action="ADMIN_PRODUCT_UPDATED",
+            target=prod.sku,
+            detail=f"Updated product {prod.name} (INR {prod.price})",
+        )
+    )
+    db.commit()
+    db.refresh(prod)
+    return {"product": serialize_product(prod)}
+
+
+@router.delete("/products/{product_id}")
+def delete_product(
+    product_id: str,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    prod = db.query(Product).filter(Product.id == product_id, Product.is_active == True).first()  # noqa: E712
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found.")
+
+    has_orders = db.query(OrderItem.id).filter(OrderItem.product_id == product_id).first() is not None
+    if has_orders:
+        # Preserve historical order foreign key integrity via soft-archive
+        prod.is_active = False
+        mode = "archived"
+    else:
+        db.delete(prod)
+        mode = "deleted"
+
+    db.add(
+        AuditLog(
+            actor=admin_user.email,
+            action="ADMIN_PRODUCT_REMOVED",
+            target=product_id,
+            detail=f"Product {prod.name} ({mode})",
+        )
+    )
+    db.commit()
+    return {"message": f"Product {mode} successfully.", "productId": product_id, "mode": mode}
+
+
 @router.patch("/inventory/{product_id}")
 def adjust_inventory(
     product_id: str,
@@ -260,6 +351,37 @@ def list_users(
 ):
     users = db.query(User).order_by(User.created_at.desc()).all()
     return {"users": [serialize_user(u) for u in users]}
+
+
+@router.patch("/users/{user_id}")
+def manage_user(
+    user_id: int,
+    payload: UserManageRequest,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if target.id == admin_user.id and payload.isActive is False:
+        raise HTTPException(status_code=400, detail="Administrators cannot deactivate their own active account.")
+
+    if payload.isActive is not None:
+        target.is_active = payload.isActive
+    if payload.tier is not None:
+        target.tier = payload.tier.strip()
+
+    db.add(
+        AuditLog(
+            actor=admin_user.email,
+            action="ADMIN_USER_UPDATED",
+            target=target.email,
+            detail=f"Updated user status active={target.is_active}, tier={target.tier}",
+        )
+    )
+    db.commit()
+    db.refresh(target)
+    return {"user": serialize_user(target)}
 
 
 @router.get("/workflows")

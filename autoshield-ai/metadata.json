@@ -1,0 +1,6 @@
+{
+  "name": "AutoShield AI",
+  "description": "AI-powered security monitoring, threat detection, and protection platform for ShopSphere e-commerce automation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

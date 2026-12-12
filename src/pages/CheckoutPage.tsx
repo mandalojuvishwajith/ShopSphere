@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -28,8 +28,33 @@ import {
 
 export const CheckoutPage: React.FC = () => {
   const { user, defaultAddress } = useAuth();
-  const { bag, products, bagSubtotal, placeOrder, showToast, refreshOrders } = useStore();
+  const {
+    bag,
+    products,
+    bagSubtotal,
+    placeOrder,
+    showToast,
+    refreshOrders,
+    refreshProducts,
+    refreshBag,
+  } = useStore();
   const navigate = useNavigate();
+
+  const submitLockRef = useRef(false);
+  const bagSignature = useMemo(
+    () =>
+      bag
+        .map((i) => `${i.productId}:${i.finishId}:${i.capacity || ''}:${i.quantity}`)
+        .join('|'),
+    [bag]
+  );
+  const attemptKeyRef = useRef<string>(
+    `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  );
+
+  useEffect(() => {
+    attemptKeyRef.current = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  }, [bagSignature]);
 
   const [customerName, setCustomerName] = useState(defaultAddress?.customerName || user?.name || '');
   const [mobile, setMobile] = useState(defaultAddress?.mobile || user?.phone || '+91');
@@ -43,13 +68,15 @@ export const CheckoutPage: React.FC = () => {
 
   const [shippingTier, setShippingTier] = useState<'express' | 'priority'>('express');
   const [paymentMethod, setPaymentMethod] = useState<IndianPaymentMethod>('UPI');
-  const [upiId, setUpiId] = useState('aarav@okicici');
-  const [cardNumber, setCardNumber] = useState('4242 4242 4242 4821');
-  const [expiry, setExpiry] = useState('09/29');
-  const [cvc, setCvc] = useState('842');
+  const [upiId, setUpiId] = useState('');
+  const [cardNumber, setCardNumber] = useState('');
+  const [expiry, setExpiry] = useState('');
+  const [cvc, setCvc] = useState('');
   const [simulateOutcome, setSimulateOutcome] = useState<'auto' | 'fail'>('auto');
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [retryOutcome, setRetryOutcome] = useState<'auto' | 'fail'>('auto');
   const [submitting, setSubmitting] = useState(false);
   const [orderResult, setOrderResult] = useState<{
     order: OrderRecord;
@@ -78,8 +105,32 @@ export const CheckoutPage: React.FC = () => {
   const gstAmount = Math.round(bagSubtotal * 0.18);
   const grandTotal = bagSubtotal + shippingFee + gstAmount;
 
+  const validatePaymentInputs = (): { ok: boolean; error?: string; cardLast4?: string } => {
+    if (paymentMethod === 'UPI') {
+      if (!isValidUpiId(upiId)) {
+        return { ok: false, error: 'Enter a valid UPI ID (e.g. name@oksbi).' };
+      }
+      return { ok: true };
+    }
+    if (paymentMethod === 'DEBIT_CARD' || paymentMethod === 'CREDIT_CARD') {
+      const cardDigits = cardNumber.replace(/\D/g, '');
+      if (cardDigits.length < 12 || cardDigits.length > 19) {
+        return { ok: false, error: 'Enter a valid 12 to 19 digit simulated card number.' };
+      }
+      if (!/^\d{2}\/\d{2}$/.test(expiry.trim())) {
+        return { ok: false, error: 'Enter card expiry in MM/YY format.' };
+      }
+      if (!/^\d{3,4}$/.test(cvc.trim())) {
+        return { ok: false, error: 'Enter a valid 3 or 4 digit CVV.' };
+      }
+      return { ok: true, cardLast4: cardDigits.slice(-4) };
+    }
+    return { ok: true };
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || submitting) return;
     setFormError(null);
 
     if (bag.length === 0) return;
@@ -92,15 +143,16 @@ export const CheckoutPage: React.FC = () => {
       setFormError('Enter a valid 6-digit Indian PIN Code (e.g. 560038).');
       return;
     }
-    if (paymentMethod === 'UPI' && !isValidUpiId(upiId)) {
-      setFormError('Enter a valid UPI ID (e.g. name@oksbi).');
+    const paymentCheck = validatePaymentInputs();
+    if (!paymentCheck.ok) {
+      setFormError(paymentCheck.error || 'Enter valid payment details.');
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
-      const last4 = cardNumber.replace(/\D/g, '').slice(-4) || '4821';
-      const idempotencyKey = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const idempotencyKey = attemptKeyRef.current;
       const res = await placeOrder({
         address: {
           customerName: customerName.trim(),
@@ -116,11 +168,13 @@ export const CheckoutPage: React.FC = () => {
         shippingTier,
         paymentMethod,
         upiId: paymentMethod === 'UPI' ? upiId.trim() : undefined,
-        cardLast4: paymentMethod === 'DEBIT_CARD' || paymentMethod === 'CREDIT_CARD' ? last4 : undefined,
+        cardLast4: paymentCheck.cardLast4,
         simulateOutcome,
         idempotencyKey,
       });
 
+      setRetryError(null);
+      setRetryOutcome('auto');
       setOrderResult({
         order: res.order,
         paymentStatus: res.payment.status,
@@ -130,12 +184,23 @@ export const CheckoutPage: React.FC = () => {
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to place order');
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
-  const handleRetryPayment = async () => {
-    if (!orderResult) return;
+  const handleRetryPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orderResult || submitLockRef.current || submitting) return;
+    setRetryError(null);
+
+    const paymentCheck = validatePaymentInputs();
+    if (!paymentCheck.ok) {
+      setRetryError(paymentCheck.error || 'Enter valid payment details.');
+      return;
+    }
+
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       const res = await apiRequest<{
@@ -145,12 +210,13 @@ export const CheckoutPage: React.FC = () => {
       }>(`/api/orders/${orderResult.order.orderNumber}/pay`, {
         method: 'POST',
         body: JSON.stringify({
-          paymentMethod: 'UPI',
-          upiId: 'aarav@okicici',
-          simulateOutcome: 'auto',
+          paymentMethod,
+          upiId: paymentMethod === 'UPI' ? upiId.trim() : undefined,
+          cardLast4: paymentCheck.cardLast4,
+          simulateOutcome: retryOutcome,
         }),
       });
-      await refreshOrders();
+      await Promise.allSettled([refreshOrders(), refreshProducts(), refreshBag()]);
       setOrderResult((prev) =>
         prev
           ? {
@@ -161,16 +227,31 @@ export const CheckoutPage: React.FC = () => {
             }
           : null
       );
-      showToast('Simulated Payment Succeeded', `Order ${res.order.orderNumber} confirmed`);
+      if (res.payment.status === 'Failed') {
+        const msg = `Simulated payment declined for ${res.order.orderNumber}.`;
+        setRetryError(msg);
+        showToast('Simulated Payment Declined', msg, 'error');
+      } else if (res.payment.status === 'Pending') {
+        showToast(
+          'COD Order Confirmed',
+          `Order ${res.order.orderNumber} recorded as Pending COD settlement`
+        );
+      } else {
+        showToast('Simulated Payment Succeeded', `Order ${res.order.orderNumber} confirmed`);
+      }
     } catch (err) {
-      showToast('Retry Failed', err instanceof Error ? err.message : 'Error', 'error');
+      const msg = err instanceof Error ? err.message : 'Unable to retry simulated payment';
+      setRetryError(msg);
+      showToast('Retry Failed', msg, 'error');
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
   if (orderResult) {
     const failed = orderResult.paymentStatus === 'Failed';
+    const pendingCod = orderResult.paymentStatus === 'Pending';
     return (
       <div className="pt-28 sm:pt-36 pb-20 px-4 sm:px-6 max-w-2xl mx-auto">
         <motion.div
@@ -188,8 +269,10 @@ export const CheckoutPage: React.FC = () => {
             {failed ? <AlertCircle className="h-8 w-8" /> : <CheckCircle2 className="h-8 w-8" />}
           </div>
 
-          <GlassBadge tone={failed ? 'danger' : 'teal'}>
-            Simulated Payment: {orderResult.paymentStatus}
+          <GlassBadge tone={failed ? 'danger' : pendingCod ? 'warning' : 'teal'}>
+            {pendingCod
+              ? 'Cash on Delivery: Payment Pending'
+              : `Simulated Payment: ${orderResult.paymentStatus}`}
           </GlassBadge>
 
           <h1 className="text-3xl font-semibold glacier-gradient-text">
@@ -202,6 +285,8 @@ export const CheckoutPage: React.FC = () => {
             Order <span className="font-mono font-semibold text-[#18313F]">{orderResult.order.orderNumber}</span>{' '}
             ({formatINR(orderResult.order.total)}) · Ref{' '}
             <span className="font-mono text-[#164D59]">{orderResult.transactionRef}</span>.
+            {pendingCod && ' Payment will be collected upon courier delivery (no online charge made).'}
+            {failed && ' Stock was not deducted — retry payment below to confirm this order.'}
           </p>
 
           {/* Real n8n execution readout */}
@@ -229,12 +314,120 @@ export const CheckoutPage: React.FC = () => {
             </div>
           )}
 
-          <div className="flex flex-wrap justify-center gap-3 pt-2">
-            {failed && (
-              <GlassButton onClick={handleRetryPayment} disabled={submitting}>
-                Retry Simulated UPI Payment
+          {failed && (
+            <form
+              onSubmit={handleRetryPayment}
+              className="text-left p-5 rounded-2xl bg-white/85 border border-[#A5D3E8]/60 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold uppercase tracking-wider text-[#164D59]">
+                  Retry Simulated Payment (Demo Only)
+                </div>
+                <div className="inline-flex p-1 rounded-full bg-[#EDF6FA] border border-[#A5D3E8]/50 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setRetryOutcome('auto')}
+                    className={`px-2.5 py-0.5 rounded-full font-semibold ${
+                      retryOutcome === 'auto' ? 'bg-[#24B8B5] text-white' : 'text-[#607987]'
+                    }`}
+                  >
+                    Normal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRetryOutcome('fail')}
+                    className={`px-2.5 py-0.5 rounded-full font-semibold ${
+                      retryOutcome === 'fail' ? 'bg-rose-600 text-white' : 'text-[#607987]'
+                    }`}
+                  >
+                    Simulate Fail
+                  </button>
+                </div>
+              </div>
+
+              {retryError && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center gap-2 text-xs text-rose-700">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{retryError}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(
+                  [
+                    { id: 'UPI', label: 'UPI' },
+                    { id: 'DEBIT_CARD', label: 'Debit Card' },
+                    { id: 'CREDIT_CARD', label: 'Credit Card' },
+                    { id: 'COD', label: 'Cash on Delivery' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setPaymentMethod(m.id);
+                      setRetryError(null);
+                    }}
+                    className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${
+                      paymentMethod === m.id
+                        ? 'bg-[#24B8B5]/14 border-[#24B8B5] text-[#164D59]'
+                        : 'bg-white border-[#A5D3E8]/60 text-[#607987]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              {paymentMethod === 'UPI' && (
+                <input
+                  required
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  placeholder="Enter your UPI ID (e.g. name@okicici)"
+                  className="w-full px-3.5 py-2 rounded-xl bg-white border border-[#A5D3E8]/70 text-xs font-mono text-[#18313F] focus:border-[#24B8B5] focus:outline-none"
+                />
+              )}
+
+              {(paymentMethod === 'DEBIT_CARD' || paymentMethod === 'CREDIT_CARD') && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    required
+                    value={cardNumber}
+                    onChange={(e) => setCardNumber(e.target.value)}
+                    placeholder="Simulated Card Number"
+                    className="sm:col-span-3 px-3.5 py-2 rounded-xl bg-white border border-[#A5D3E8]/70 text-xs font-mono text-[#18313F] focus:border-[#24B8B5] focus:outline-none"
+                  />
+                  <input
+                    required
+                    value={expiry}
+                    onChange={(e) => setExpiry(e.target.value)}
+                    placeholder="MM/YY"
+                    className="sm:col-span-2 px-3.5 py-2 rounded-xl bg-white border border-[#A5D3E8]/70 text-xs font-mono text-[#18313F] focus:border-[#24B8B5] focus:outline-none"
+                  />
+                  <input
+                    required
+                    value={cvc}
+                    onChange={(e) => setCvc(e.target.value)}
+                    placeholder="CVV"
+                    className="px-3.5 py-2 rounded-xl bg-white border border-[#A5D3E8]/70 text-xs font-mono text-[#18313F] focus:border-[#24B8B5] focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {paymentMethod === 'COD' && (
+                <p className="text-xs text-[#607987]">
+                  Simulated Cash on Delivery records status as <strong>Pending</strong>.
+                </p>
+              )}
+
+              <GlassButton type="submit" className="w-full" disabled={submitting}>
+                {submitting ? 'Retrying Simulated Payment...' : `Retry with ${paymentMethod.replace('_', ' ')}`}
               </GlassButton>
-            )}
+            </form>
+          )}
+
+          <div className="flex flex-wrap justify-center gap-3 pt-2">
             <GlassButton onClick={() => navigate('/account')}>View My Orders</GlassButton>
             <GlassButton variant="glass" onClick={() => navigate('/catalog')}>
               Explore More
@@ -435,11 +628,14 @@ export const CheckoutPage: React.FC = () => {
                 </GlassBadge>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-[#D6EAF5]/65 border border-[#A5D3E8] flex items-start gap-2.5 text-xs text-[#164D59]">
+              <div className="p-3.5 rounded-2xl bg-[#D6EAF5]/55 border border-[#A5D3E8]/80 flex items-start gap-2.5 text-xs text-[#164D59]">
                 <Info className="h-4 w-4 text-[#24B8B5] shrink-0 mt-0.5" />
                 <span>
-                  Demonstration mode only — no real bank gateway is connected. Payment state
-                  (Successful / Pending / Failed) is determined by the FastAPI backend.
+                  Demo payment mode — no real bank or payment gateway is connected and no real
+                  money is charged. The FastAPI backend validates payment details and sets status
+                  (<code className="font-mono">Successful</code>,{' '}
+                  <code className="font-mono">Pending</code> for COD, or{' '}
+                  <code className="font-mono">Failed</code>).
                 </span>
               </div>
 
@@ -495,6 +691,7 @@ export const CheckoutPage: React.FC = () => {
                       required
                       value={cardNumber}
                       onChange={(e) => setCardNumber(e.target.value)}
+                      placeholder="4242 4242 4242 4821 (end with 0000 to test failure)"
                       className="w-full px-4 py-2.5 rounded-2xl bg-white/85 border border-[#A5D3E8]/70 text-sm font-mono text-[#18313F] focus:border-[#24B8B5] focus:outline-none"
                     />
                   </div>
@@ -506,6 +703,7 @@ export const CheckoutPage: React.FC = () => {
                       required
                       value={expiry}
                       onChange={(e) => setExpiry(e.target.value)}
+                      placeholder="MM/YY"
                       className="w-full px-4 py-2.5 rounded-2xl bg-white/85 border border-[#A5D3E8]/70 text-sm font-mono text-[#18313F] focus:border-[#24B8B5] focus:outline-none"
                     />
                   </div>
@@ -515,6 +713,7 @@ export const CheckoutPage: React.FC = () => {
                       required
                       value={cvc}
                       onChange={(e) => setCvc(e.target.value)}
+                      placeholder="3-4 digits"
                       className="w-full px-4 py-2.5 rounded-2xl bg-white/85 border border-[#A5D3E8]/70 text-sm font-mono text-[#18313F] focus:border-[#24B8B5] focus:outline-none"
                     />
                   </div>

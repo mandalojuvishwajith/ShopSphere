@@ -11,7 +11,7 @@ import { INDIAN_STATES, isValidIndianMobile, isValidIndianPin } from '../utils/v
 
 export const AccountPage: React.FC = () => {
   const { user, defaultAddress, logout, updateProfile, saveAddress } = useAuth();
-  const { orders, refreshOrders, showToast } = useStore();
+  const { orders, ordersError, refreshOrders, showToast } = useStore();
   const navigate = useNavigate();
 
   const [name, setName] = useState(user?.name || '');
@@ -23,10 +23,12 @@ export const AccountPage: React.FC = () => {
   const [stateVal, setStateVal] = useState(defaultAddress?.state || 'Karnataka');
   const [pinCode, setPinCode] = useState(defaultAddress?.pinCode || '');
   const [saved, setSaved] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
 
   const [trackQuery, setTrackQuery] = useState('');
   const [trackedOrder, setTrackedOrder] = useState<OrderRecord | null>(null);
   const [trackError, setTrackError] = useState<string | null>(null);
+  const [tracking, setTracking] = useState(false);
 
   useEffect(() => {
     refreshOrders();
@@ -55,6 +57,7 @@ export const AccountPage: React.FC = () => {
       showToast('Invalid Mobile', 'Use +91 followed by 10 digits', 'error');
       return;
     }
+    setSavingProfile(true);
     try {
       await updateProfile({ name, phone });
       if (houseFlat && street && area && city && pinCode) {
@@ -79,6 +82,8 @@ export const AccountPage: React.FC = () => {
       window.setTimeout(() => setSaved(false), 2000);
     } catch (err) {
       showToast('Update Failed', err instanceof Error ? err.message : 'Unable to save', 'error');
+    } finally {
+      setSavingProfile(false);
     }
   };
 
@@ -86,6 +91,7 @@ export const AccountPage: React.FC = () => {
     e.preventDefault();
     setTrackError(null);
     if (!trackQuery.trim()) return;
+    setTracking(true);
     try {
       const res = await apiRequest<{ order: OrderRecord }>(
         `/api/orders/${encodeURIComponent(trackQuery.trim())}`
@@ -94,12 +100,15 @@ export const AccountPage: React.FC = () => {
     } catch (err) {
       setTrackedOrder(null);
       setTrackError(err instanceof Error ? err.message : 'Order not found');
+    } finally {
+      setTracking(false);
     }
   };
 
   const handleLogout = async () => {
     await logout();
-    navigate('/');
+    showToast('Signed Out', 'Your customer session has ended');
+    navigate('/login', { replace: true });
   };
 
   return (
@@ -208,8 +217,10 @@ export const AccountPage: React.FC = () => {
             </div>
           </div>
 
-          <GlassButton type="submit" className="w-full">
-            {saved ? (
+          <GlassButton type="submit" className="w-full" disabled={savingProfile}>
+            {savingProfile ? (
+              'Saving Profile...'
+            ) : saved ? (
               <>
                 <Check className="h-4 w-4" />
                 Saved Preferences
@@ -238,7 +249,9 @@ export const AccountPage: React.FC = () => {
                   className="w-full pl-10 pr-4 py-2.5 rounded-full bg-white/90 border border-[#A5D3E8]/70 text-sm font-mono text-[#18313F] focus:border-[#24B8B5] focus:outline-none"
                 />
               </div>
-              <GlassButton type="submit">Track Delivery</GlassButton>
+              <GlassButton type="submit" disabled={tracking}>
+                {tracking ? 'Tracking...' : 'Track Delivery'}
+              </GlassButton>
             </form>
 
             {trackError && <p className="text-xs text-rose-600">{trackError}</p>}
@@ -268,7 +281,14 @@ export const AccountPage: React.FC = () => {
             <span className="text-xs font-medium text-[#607987]">{orders.length} orders</span>
           </div>
 
-          {orders.length === 0 ? (
+          {ordersError ? (
+            <div className="liquid-glass rounded-3xl p-8 text-center space-y-3 border border-rose-500/25">
+              <p className="text-sm font-semibold text-rose-700">{ordersError}</p>
+              <GlassButton size="sm" onClick={refreshOrders}>
+                Retry Orders
+              </GlassButton>
+            </div>
+          ) : orders.length === 0 ? (
             <div className="liquid-glass rounded-3xl p-10 text-center space-y-3">
               <p className="text-base font-semibold text-[#18313F]">No purchases yet</p>
               <p className="text-sm text-[#607987]">

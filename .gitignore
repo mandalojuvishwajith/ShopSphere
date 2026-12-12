@@ -1,4 +1,4 @@
-﻿.env
+.env
 .env.*
 !.env.example
 *.db
@@ -22,3 +22,18 @@ build/
 *.tsbuildinfo
 
 scripts/.shopsphere_pids.json
+
+backend/.env.example
+
+# Archives and backups (never commit database dumps or transfer zips)
+*.zip
+backups/
+
+# AutoShield AI standalone service artifacts & local secrets
+autoshield-ai/node_modules/
+autoshield-ai/dist/
+autoshield-ai/.env
+autoshield-ai/.env.*
+!autoshield-ai/.env.example
+autoshield-ai/autoshield.db*
+autoshield-ai/.aistudio/

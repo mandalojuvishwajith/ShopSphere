@@ -6,6 +6,7 @@
     {
       "parameters": {
         "httpMethod": "POST",
+        "authentication": "headerAuth",
         "path": "shopsphere/ai-customer-support",
         "responseMode": "responseNode",
         "options": {}

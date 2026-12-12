@@ -5,6 +5,8 @@ import {
   ChevronDown,
   Heart,
   LayoutDashboard,
+  LogIn,
+  LogOut,
   Menu,
   Search,
   Shield,
@@ -13,11 +15,22 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { COLLECTIONS } from '../../data/catalog';
+import { useAuth } from '../../context/AuthContext';
 import { useStore } from '../../context/StoreContext';
 
 export const Navbar: React.FC = () => {
-  const { bagCount, wishlistIds, setIsBagOpen, setIsSearchOpen } = useStore();
+  const { isAuthenticated, isAdmin, user, logout } = useAuth();
+  const {
+    bagCount,
+    wishlistIds,
+    categories,
+    loadingCategories,
+    categoriesError,
+    refreshCategories,
+    setIsBagOpen,
+    setIsSearchOpen,
+    showToast,
+  } = useStore();
   const [scrolled, setScrolled] = useState(false);
   const [catOpen, setCatOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -46,6 +59,12 @@ export const Navbar: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [setIsSearchOpen]);
+
+  const handleCustomerLogout = async () => {
+    await logout();
+    showToast('Signed Out', 'Your customer session has been cleared');
+    navigate('/login', { replace: true });
+  };
 
   return (
     <header className="fixed top-0 inset-x-0 z-50 pointer-events-none px-3 sm:px-6 pt-3 sm:pt-4">
@@ -106,26 +125,47 @@ export const Navbar: React.FC = () => {
                     className="absolute left-0 top-full pt-3 w-[540px]"
                   >
                     <div className="liquid-glass-elevated rounded-3xl p-4 grid grid-cols-2 gap-2.5">
-                      {COLLECTIONS.map((col) => (
-                        <button
-                          key={col.id}
-                          type="button"
-                          onClick={() => navigate(`/catalog?category=${col.slug}`)}
-                          className="flex items-center gap-3 p-2.5 rounded-2xl hover:bg-[#D6EAF5]/45 text-left transition-colors group"
-                        >
-                          <img
-                            src={col.image}
-                            alt={col.title}
-                            className="h-12 w-12 rounded-xl object-cover bg-[#164D59] border border-white/80"
-                          />
-                          <div>
-                            <div className="text-sm font-semibold text-[#18313F] group-hover:text-[#164D59] transition-colors">
-                              {col.title}
+                      {loadingCategories ? (
+                        <div className="col-span-2 py-6 text-center text-xs text-[#607987]">
+                          Loading categories...
+                        </div>
+                      ) : categoriesError ? (
+                        <div className="col-span-2 p-3 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 flex items-center justify-between gap-2">
+                          <span>{categoriesError}</span>
+                          <button
+                            type="button"
+                            onClick={refreshCategories}
+                            className="px-2.5 py-1 rounded-full bg-white text-[#164D59] font-semibold border border-[#A5D3E8]"
+                          >
+                            Retry
+                          </button>
+                        </div>
+                      ) : categories.length === 0 ? (
+                        <div className="col-span-2 py-4 text-center text-xs text-[#607987]">
+                          No categories available.
+                        </div>
+                      ) : (
+                        categories.map((col) => (
+                          <button
+                            key={col.id}
+                            type="button"
+                            onClick={() => navigate(`/catalog?category=${col.slug}`)}
+                            className="flex items-center gap-3 p-2.5 rounded-2xl hover:bg-[#D6EAF5]/45 text-left transition-colors group"
+                          >
+                            <img
+                              src={col.image}
+                              alt={col.title}
+                              className="h-12 w-12 rounded-xl object-cover bg-[#164D59] border border-white/80"
+                            />
+                            <div>
+                              <div className="text-sm font-semibold text-[#18313F] group-hover:text-[#164D59] transition-colors">
+                                {col.title}
+                              </div>
+                              <div className="text-xs text-[#607987]">{col.subtitle}</div>
                             </div>
-                            <div className="text-xs text-[#607987]">{col.subtitle}</div>
-                          </div>
-                        </button>
-                      ))}
+                          </button>
+                        ))
+                      )}
                       <button
                         type="button"
                         onClick={() => navigate('/catalog')}
@@ -159,28 +199,33 @@ export const Navbar: React.FC = () => {
             >
               Vision X1
             </Link>
-            <Link
-              to="/security-lab"
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-sm font-medium transition-colors ${
-                location.pathname === '/security-lab'
-                  ? 'text-[#164D59] bg-[#24B8B5]/18 border border-[#24B8B5]/35'
-                  : 'text-[#607987] hover:text-[#18313F] hover:bg-[#D6EAF5]/50'
-              }`}
-            >
-              <Shield className="h-3.5 w-3.5 text-[#24B8B5]" />
-              AutoShield
-            </Link>
-            <Link
-              to="/admin"
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-sm font-medium transition-colors ${
-                location.pathname === '/admin'
-                  ? 'text-[#164D59] bg-[#24B8B5]/18 border border-[#24B8B5]/35'
-                  : 'text-[#607987] hover:text-[#18313F] hover:bg-[#D6EAF5]/50'
-              }`}
-            >
-              <LayoutDashboard className="h-3.5 w-3.5 text-[#24B8B5]" />
-              Admin
-            </Link>
+
+            {isAdmin && (
+              <>
+                <Link
+                  to="/security-lab"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-sm font-medium transition-colors ${
+                    location.pathname === '/security-lab'
+                      ? 'text-[#164D59] bg-[#24B8B5]/18 border border-[#24B8B5]/35'
+                      : 'text-[#607987] hover:text-[#18313F] hover:bg-[#D6EAF5]/50'
+                  }`}
+                >
+                  <Shield className="h-3.5 w-3.5 text-[#24B8B5]" />
+                  AutoShield
+                </Link>
+                <Link
+                  to="/admin"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-sm font-medium transition-colors ${
+                    location.pathname === '/admin'
+                      ? 'text-[#164D59] bg-[#24B8B5]/18 border border-[#24B8B5]/35'
+                      : 'text-[#607987] hover:text-[#18313F] hover:bg-[#D6EAF5]/50'
+                  }`}
+                >
+                  <LayoutDashboard className="h-3.5 w-3.5 text-[#24B8B5]" />
+                  Admin
+                </Link>
+              </>
+            )}
           </div>
 
           {/* Action Icons */}
@@ -212,14 +257,36 @@ export const Navbar: React.FC = () => {
               )}
             </Link>
 
-            <Link
-              to="/account"
-              aria-label="My Profile"
-              title="My Profile"
-              className="hidden sm:inline-flex items-center justify-center h-9 w-9 rounded-full hover:bg-[#D6EAF5]/60 text-[#607987] hover:text-[#18313F] transition-colors"
-            >
-              <User className="h-4 w-4" />
-            </Link>
+            {isAuthenticated ? (
+              <>
+                <Link
+                  to="/account"
+                  aria-label="My Profile"
+                  title={`My Profile (${user?.name})`}
+                  className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-full hover:bg-[#D6EAF5]/60 text-xs font-semibold text-[#164D59] transition-colors"
+                >
+                  <User className="h-4 w-4 text-[#24B8B5]" />
+                  <span className="hidden md:inline">{user?.name.split(' ')[0]}</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleCustomerLogout}
+                  aria-label="Customer Sign Out"
+                  title="Sign Out"
+                  className="hidden sm:inline-flex items-center justify-center h-9 w-9 rounded-full hover:bg-rose-50 text-[#607987] hover:text-rose-600 transition-colors"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </>
+            ) : (
+              <Link
+                to="/login"
+                className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white/80 hover:bg-white border border-[#A5D3E8]/70 text-xs font-semibold text-[#164D59] transition-colors"
+              >
+                <LogIn className="h-3.5 w-3.5 text-[#24B8B5]" />
+                Sign In
+              </Link>
+            )}
 
             <button
               type="button"
@@ -258,23 +325,40 @@ export const Navbar: React.FC = () => {
             className="pointer-events-auto lg:hidden mt-3 mx-auto max-w-2xl liquid-glass-elevated rounded-3xl p-5 space-y-4"
           >
             <div className="grid grid-cols-2 gap-2.5">
-              {COLLECTIONS.map((col) => (
-                <Link
-                  key={col.id}
-                  to={`/catalog?category=${col.slug}`}
-                  className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-white/75 border border-white"
-                >
-                  <img
-                    src={col.image}
-                    alt={col.title}
-                    className="h-10 w-10 rounded-xl object-cover bg-[#164D59]"
-                  />
-                  <div>
-                    <div className="text-xs font-semibold text-[#18313F]">{col.title}</div>
-                    <div className="text-[11px] text-[#607987]">{col.slug}</div>
-                  </div>
-                </Link>
-              ))}
+              {loadingCategories ? (
+                <div className="col-span-2 py-4 text-center text-xs text-[#607987]">
+                  Loading categories...
+                </div>
+              ) : categoriesError ? (
+                <div className="col-span-2 p-3 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 flex items-center justify-between gap-2">
+                  <span>{categoriesError}</span>
+                  <button
+                    type="button"
+                    onClick={refreshCategories}
+                    className="px-2.5 py-1 rounded-full bg-white text-[#164D59] font-semibold"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : (
+                categories.map((col) => (
+                  <Link
+                    key={col.id}
+                    to={`/catalog?category=${col.slug}`}
+                    className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-white/75 border border-white"
+                  >
+                    <img
+                      src={col.image}
+                      alt={col.title}
+                      className="h-10 w-10 rounded-xl object-cover bg-[#164D59]"
+                    />
+                    <div>
+                      <div className="text-xs font-semibold text-[#18313F]">{col.title}</div>
+                      <div className="text-[11px] text-[#607987]">{col.slug}</div>
+                    </div>
+                  </Link>
+                ))
+              )}
             </div>
             <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#A5D3E8]/40">
               <Link
@@ -283,24 +367,46 @@ export const Navbar: React.FC = () => {
               >
                 Explore All
               </Link>
-              <Link
-                to="/account"
-                className="text-center py-2.5 rounded-full bg-white/80 border border-[#A5D3E8]/60 text-xs font-semibold text-[#18313F]"
-              >
-                My Profile
-              </Link>
-              <Link
-                to="/security-lab"
-                className="text-center py-2.5 rounded-full bg-[#24B8B5]/12 border border-[#24B8B5]/35 text-xs font-semibold text-[#164D59]"
-              >
-                AutoShield Lab
-              </Link>
-              <Link
-                to="/admin"
-                className="text-center py-2.5 rounded-full bg-[#164D59] text-xs font-semibold text-white"
-              >
-                Admin Console
-              </Link>
+              {isAuthenticated ? (
+                <>
+                  <Link
+                    to="/account"
+                    className="text-center py-2.5 rounded-full bg-white/80 border border-[#A5D3E8]/60 text-xs font-semibold text-[#18313F]"
+                  >
+                    My Profile
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={handleCustomerLogout}
+                    className="col-span-2 text-center py-2.5 rounded-full bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700"
+                  >
+                    Sign Out ({user?.name.split(' ')[0]})
+                  </button>
+                </>
+              ) : (
+                <Link
+                  to="/login"
+                  className="text-center py-2.5 rounded-full bg-[#24B8B5] text-xs font-semibold text-white"
+                >
+                  Sign In / Register
+                </Link>
+              )}
+              {isAdmin && (
+                <>
+                  <Link
+                    to="/security-lab"
+                    className="text-center py-2.5 rounded-full bg-[#24B8B5]/12 border border-[#24B8B5]/35 text-xs font-semibold text-[#164D59]"
+                  >
+                    AutoShield Lab
+                  </Link>
+                  <Link
+                    to="/admin"
+                    className="text-center py-2.5 rounded-full bg-[#164D59] text-xs font-semibold text-white"
+                  >
+                    Admin Console
+                  </Link>
+                </>
+              )}
             </div>
           </motion.div>
         )}

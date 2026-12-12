@@ -1,6 +1,10 @@
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '';
 
-export const TOKEN_STORAGE_KEY = 'shopsphere_jwt_token';
+export const CUSTOMER_TOKEN_KEY = 'shopsphere_customer_jwt';
+export const ADMIN_TOKEN_KEY = 'shopsphere_admin_jwt';
+const LEGACY_TOKEN_KEY = 'shopsphere_jwt_token';
+
+export type AuthScope = 'customer' | 'admin';
 
 export class ApiError extends Error {
   status: number;
@@ -10,31 +14,67 @@ export class ApiError extends Error {
   }
 }
 
-export function getStoredToken(): string | null {
+export function getCustomerToken(): string | null {
   try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY);
+    return localStorage.getItem(CUSTOMER_TOKEN_KEY) || localStorage.getItem(LEGACY_TOKEN_KEY);
   } catch {
     return null;
   }
 }
 
-export function setStoredToken(token: string | null): void {
+export function setCustomerToken(token: string | null): void {
   try {
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
     if (token) {
-      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      localStorage.setItem(CUSTOMER_TOKEN_KEY, token);
     } else {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
+      localStorage.removeItem(CUSTOMER_TOKEN_KEY);
     }
   } catch {
     // ignore storage restriction
   }
 }
 
+export function getAdminToken(): string | null {
+  try {
+    return localStorage.getItem(ADMIN_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAdminToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(ADMIN_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(ADMIN_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+function inferScope(path: string, explicitScope?: AuthScope): AuthScope {
+  if (explicitScope) return explicitScope;
+  if (
+    path.startsWith('/api/admin') ||
+    path.startsWith('/api/security-lab') ||
+    path.startsWith('/api/auth/admin')
+  ) {
+    return 'admin';
+  }
+  return 'customer';
+}
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  scope?: AuthScope
 ): Promise<T> {
-  const token = getStoredToken();
+  const effectiveScope = inferScope(path, scope);
+  const token = effectiveScope === 'admin' ? getAdminToken() : getCustomerToken();
+
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
@@ -46,6 +86,7 @@ export async function apiRequest<T>(
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers,
+    cache: 'no-store',
   });
 
   const text = await response.text();
@@ -57,6 +98,16 @@ export async function apiRequest<T>(
   }
 
   if (!response.ok) {
+    if (
+      response.status === 401 &&
+      token &&
+      !path.startsWith('/api/auth/login') &&
+      !path.startsWith('/api/auth/admin/login')
+    ) {
+      window.dispatchEvent(
+        new CustomEvent('shopsphere:auth-expired', { detail: { scope: effectiveScope } })
+      );
+    }
     let msg = 'Request failed';
     if (typeof parsed.detail === 'string') {
       msg = parsed.detail;

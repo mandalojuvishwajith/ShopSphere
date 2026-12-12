@@ -1,8 +1,11 @@
 from typing import Optional, Tuple
+import httpx
+from google.genai.errors import APIError
 from sqlalchemy.orm import Session
 from ..config import settings
 from ..models.entities import Order, Product, SupportInteraction, User
 from ..security.prompt_guard import inspect_prompt_injection, validate_safe_output
+from ..utils.logging_config import logger
 
 
 def generate_support_reply(
@@ -11,7 +14,7 @@ def generate_support_reply(
     user: Optional[User] = None,
     order_number: Optional[str] = None,
 ) -> Tuple[str, bool, str]:
-    flagged, matched_rules = inspect_prompt_injection(message)
+    flagged, _ = inspect_prompt_injection(message)
     if flagged:
         reply = (
             "I can only assist with ShopSphere India product specifications, stock availability, "
@@ -80,8 +83,8 @@ def generate_support_reply(
             )
             db.commit()
             return safe_reply, not safe_ok, mode
-        except Exception:
-            pass
+        except (APIError, httpx.HTTPError, TimeoutError, OSError, ValueError) as exc:
+            logger.warning("Gemini support request failed: %s", type(exc).__name__)
 
     # Deterministic grounded fallback mode
     if context_lines:

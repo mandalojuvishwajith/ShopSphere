@@ -1,13 +1,15 @@
-import React, { lazy, Suspense, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertCircle,
   ArrowLeft,
   Box,
   Check,
   Heart,
   Image as ImageIcon,
   Minus,
+  PackageX,
   Plus,
   ShieldCheck,
   ShoppingBag,
@@ -17,9 +19,11 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { apiRequest, ApiError } from '../api/client';
 import { useStore } from '../context/StoreContext';
 import { GlassBadge, GlassButton, GlassPanel } from '../components/ui/GlassPrimitives';
 import { ProductCard } from '../components/product/ProductCard';
+import { Product } from '../types';
 import { formatINR } from '../utils/currency';
 
 const StudioScene3D = lazy(() =>
@@ -31,15 +35,60 @@ export const ProductDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const { products, addToBag, setIsBagOpen, toggleFavourite, isFavourited } = useStore();
 
-  const product = products.find((p) => p.slug === slug) || products[0];
+  const [product, setProduct] = useState<Product | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState<boolean>(false);
 
-  const [selectedFinishId, setSelectedFinishId] = useState(product?.finishes[0]?.id || 'default');
-  const [selectedCapacity, setSelectedCapacity] = useState(product?.capacities?.[0]);
+  const [selectedFinishId, setSelectedFinishId] = useState('default');
+  const [selectedCapacity, setSelectedCapacity] = useState<string | undefined>(undefined);
   const [quantity, setQuantity] = useState(1);
   const [activeSlide, setActiveSlide] = useState(0);
   const [viewMode, setViewMode] = useState<'gallery' | '3d'>('gallery');
   const [zoomActive, setZoomActive] = useState(false);
   const [zoomOrigin, setZoomOrigin] = useState({ x: 50, y: 50 });
+
+  const loadProduct = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!slug) {
+        setProduct(null);
+        setNotFound(true);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
+      setError(null);
+      setNotFound(false);
+      try {
+        const res = await apiRequest<{ product: Product }>(
+          `/api/products/${encodeURIComponent(slug)}`,
+          { signal }
+        );
+        setProduct(res.product);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setProduct(null);
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+        } else {
+          setError(err instanceof Error ? err.message : 'Unable to load product details');
+        }
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [slug]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadProduct(controller.signal);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return () => controller.abort();
+  }, [loadProduct]);
 
   useEffect(() => {
     if (!product) return;
@@ -49,10 +98,69 @@ export const ProductDetailPage: React.FC = () => {
     setActiveSlide(0);
     setViewMode('gallery');
     setZoomActive(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [product]);
 
-  if (!product) return null;
+  if (loading) {
+    return (
+      <div className="pt-28 sm:pt-32 pb-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
+          <div className="lg:col-span-7 liquid-glass rounded-3xl h-[490px] animate-pulse" />
+          <div className="lg:col-span-5 space-y-5">
+            <div className="liquid-glass rounded-3xl h-56 animate-pulse" />
+            <div className="liquid-glass rounded-3xl h-64 animate-pulse" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="pt-32 pb-20 px-4 sm:px-6 max-w-xl mx-auto">
+        <div className="liquid-glass-elevated rounded-3xl p-8 text-center space-y-4 border border-rose-500/25">
+          <div className="mx-auto h-12 w-12 rounded-full bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-600">
+            <AlertCircle className="h-6 w-6" />
+          </div>
+          <h1 className="text-2xl font-semibold text-[#18313F]">
+            Unable to Load Product Details
+          </h1>
+          <p className="text-sm text-rose-700">{error}</p>
+          <div className="flex justify-center gap-3 pt-2">
+            <GlassButton onClick={() => loadProduct()}>Retry</GlassButton>
+            <GlassButton variant="glass" onClick={() => navigate('/catalog')}>
+              Back to Catalogue
+            </GlassButton>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (notFound || !product) {
+    return (
+      <div className="pt-32 pb-20 px-4 sm:px-6 max-w-xl mx-auto">
+        <div className="liquid-glass-elevated rounded-3xl p-10 text-center space-y-4">
+          <div className="mx-auto h-14 w-14 rounded-full bg-[#EDF6FA] border border-[#A5D3E8] flex items-center justify-center text-[#164D59]">
+            <PackageX className="h-6 w-6 text-[#24B8B5]" />
+          </div>
+          <GlassBadge>404 · Product Not Found</GlassBadge>
+          <h1 className="text-2xl sm:text-3xl font-semibold glacier-gradient-text">
+            Instrument Not Found
+          </h1>
+          <p className="text-sm text-[#607987]">
+            No active hardware matches <span className="font-mono text-[#18313F]">{slug}</span>. It
+            may have been archived or the URL is incorrect.
+          </p>
+          <div className="flex justify-center gap-3 pt-2">
+            <GlassButton onClick={() => navigate('/catalog')}>Explore All Hardware</GlassButton>
+            <GlassButton variant="glass" onClick={() => navigate(-1)}>
+              Go Back
+            </GlassButton>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const activeFinish =
     product.finishes.find((f) => f.id === selectedFinishId) || product.finishes[0];

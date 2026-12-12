@@ -6,6 +6,7 @@
     {
       "parameters": {
         "httpMethod": "POST",
+        "authentication": "headerAuth",
         "path": "shopsphere/order-processing",
         "responseMode": "responseNode",
         "options": {}
@@ -19,7 +20,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const body = $input.first().json.body || $input.first().json;\nreturn [{\n  json: {\n    orderNumber: body.orderNumber || 'SS-IN-DEMO',\n    recipient: body.customerEmail || 'customer@shopsphere.in',\n    totalInr: body.totalInr || 0,\n    paymentStatus: body.paymentStatus || 'Successful',\n    status: body.paymentStatus === 'Failed' ? 'Payment Failed' : 'Confirmed',\n    validatedAt: new Date().toISOString()\n  }\n}];"
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nif (!body.orderNumber || !body.customerEmail || !body.paymentStatus || !Number.isFinite(Number(body.totalInr))) {\n  throw new Error('Order number, customer email, payment status, and total are required.');\n}\nreturn [{\n  json: {\n    orderNumber: String(body.orderNumber),\n    recipient: String(body.customerEmail),\n    totalInr: Number(body.totalInr),\n    paymentStatus: String(body.paymentStatus),\n    status: body.paymentStatus === 'Failed' ? 'Payment Failed' : 'Confirmed',\n    validatedAt: new Date().toISOString()\n  }\n}];"
       },
       "id": "wf1-validate",
       "name": "Validate Order & Payment",
@@ -30,10 +31,19 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://127.0.0.1:8000/api/n8n/callbacks/notification-log",
+        "url": "={{ ($vars.SHOPSPHERE_API_BASE_URL || $env.SHOPSPHERE_API_BASE_URL).replace(/\\/$/, '') + '/api/n8n/callbacks/notification-log' }}",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ orderNumber: $json.orderNumber, recipient: $json.recipient, status: $json.status }) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-ShopSphere-Webhook-Secret",
+              "value": "={{ $vars.SHOPSPHERE_N8N_WEBHOOK_SECRET || $env.SHOPSPHERE_N8N_WEBHOOK_SECRET || '' }}"
+            }
+          ]
+        },
         "options": {}
       },
       "id": "wf1-notify",

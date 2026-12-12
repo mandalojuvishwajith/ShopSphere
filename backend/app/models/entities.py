@@ -13,8 +13,12 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.mysql import DATETIME as MySQLDateTime
 from sqlalchemy.orm import relationship
 from ..database import Base
+
+
+UTCDateTime = DateTime(timezone=True).with_variant(MySQLDateTime(fsp=6), "mysql")
 
 
 def utcnow() -> datetime:
@@ -32,7 +36,7 @@ class User(Base):
     role = Column(String(20), nullable=False, default="customer", index=True)
     tier = Column(String(60), nullable=False, default="Sphere Studio Member")
     is_active = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False)
 
     cart = relationship("Cart", back_populates="user", uselist=False, cascade="all, delete-orphan")
     addresses = relationship("Address", back_populates="user", cascade="all, delete-orphan")
@@ -81,7 +85,7 @@ class Product(Base):
     highlights_json = Column(JSON, nullable=False, default=list)
     specs_json = Column(JSON, nullable=False, default=list)
     is_active = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False)
 
     category_rel = relationship("Category", back_populates="products")
     inventory = relationship("Inventory", back_populates="product", uselist=False, cascade="all, delete-orphan")
@@ -95,7 +99,7 @@ class Inventory(Base):
     product_id = Column(String(50), ForeignKey("products.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
     quantity = Column(Integer, CheckConstraint("quantity >= 0"), nullable=False, default=0)
     low_stock_threshold = Column(Integer, nullable=False, default=20)
-    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    updated_at = Column(UTCDateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     product = relationship("Product", back_populates="inventory")
 
@@ -105,7 +109,7 @@ class Cart(Base):
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
-    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    updated_at = Column(UTCDateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     user = relationship("User", back_populates="cart")
     items = relationship("CartItem", back_populates="cart", cascade="all, delete-orphan")
@@ -143,7 +147,7 @@ class Address(Base):
     pin_code = Column(String(10), nullable=False)
     country = Column(String(60), nullable=False, default="India")
     is_default = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False)
 
     user = relationship("User", back_populates="addresses")
 
@@ -164,8 +168,8 @@ class Order(Base):
     shipping_address_snapshot = Column(Text, nullable=False)
     address_json = Column(JSON, nullable=False, default=dict)
     idempotency_key = Column(String(120), unique=True, nullable=True, index=True)
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
-    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False, index=True)
+    updated_at = Column(UTCDateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
     user = relationship("User", back_populates="orders")
     items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
@@ -199,7 +203,7 @@ class Payment(Base):
     transaction_ref = Column(String(80), unique=True, nullable=False, index=True)
     is_simulated = Column(Boolean, nullable=False, default=True)
     metadata_json = Column(JSON, nullable=False, default=dict)
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False)
 
     order = relationship("Order", back_populates="payments")
 
@@ -214,7 +218,7 @@ class Review(Base):
     author_role = Column(String(120), nullable=False, default="Verified Owner")
     rating = Column(Integer, CheckConstraint("rating >= 1 AND rating <= 5"), nullable=False)
     comment = Column(Text, nullable=False)
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False)
 
     product = relationship("Product", back_populates="reviews")
     user = relationship("User", back_populates="reviews")
@@ -229,7 +233,7 @@ class WishlistItem(Base):
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     product_id = Column(String(50), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False)
 
     user = relationship("User", back_populates="wishlist_items")
     product = relationship("Product")
@@ -249,7 +253,7 @@ class AutomationExecution(Base):
     request_payload = Column(JSON, nullable=False, default=dict)
     response_payload = Column(JSON, nullable=False, default=dict)
     error_message = Column(Text, nullable=True)
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False, index=True)
 
 
 class SecurityTestResult(Base):
@@ -263,7 +267,7 @@ class SecurityTestResult(Base):
     http_status = Column(Integer, nullable=False)
     summary = Column(Text, nullable=False)
     evidence_json = Column(JSON, nullable=False, default=dict)
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False, index=True)
 
 
 class AuditLog(Base):
@@ -274,7 +278,7 @@ class AuditLog(Base):
     action = Column(String(100), nullable=False, index=True)
     target = Column(String(120), nullable=False)
     detail = Column(Text, nullable=False)
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False, index=True)
 
 
 class ProcessedIdempotencyKey(Base):
@@ -284,7 +288,7 @@ class ProcessedIdempotencyKey(Base):
     scope = Column(String(60), nullable=False)
     key = Column(String(140), nullable=False)
     response_json = Column(JSON, nullable=False, default=dict)
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False)
 
     __table_args__ = (
         UniqueConstraint("scope", "key", name="uq_scope_idempotency_key"),
@@ -302,7 +306,7 @@ class NotificationLog(Base):
     subject = Column(String(200), nullable=False)
     body = Column(Text, nullable=False)
     delivery_status = Column(String(40), nullable=False, default="simulated_logged")
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False)
 
 
 class SupportInteraction(Base):
@@ -314,4 +318,14 @@ class SupportInteraction(Base):
     assistant_reply = Column(Text, nullable=False)
     injection_flagged = Column(Boolean, nullable=False, default=False)
     mode = Column(String(40), nullable=False, default="deterministic")
-    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at = Column(UTCDateTime, default=utcnow, nullable=False)
+
+
+class RevokedToken(Base):
+    __tablename__ = "revoked_tokens"
+
+    id = Column(Integer, primary_key=True)
+    jti = Column(String(64), unique=True, nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    expires_at = Column(UTCDateTime, nullable=False)
+    revoked_at = Column(UTCDateTime, default=utcnow, nullable=False)

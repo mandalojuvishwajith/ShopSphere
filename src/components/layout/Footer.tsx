@@ -1,8 +1,11 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { COLLECTIONS } from '../../data/catalog';
+import { useStore } from '../../context/StoreContext';
 
-export const Footer: React.FC = () => (
+export const Footer: React.FC = () => {
+  const { categories, loadingCategories, categoriesError } = useStore();
+
+  return (
   <footer className="relative mt-24 border-t border-[#A5D3E8]/55 bg-[#EDF6FA]/90">
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16">
       <div className="grid grid-cols-1 md:grid-cols-12 gap-10">
@@ -29,16 +32,24 @@ export const Footer: React.FC = () => (
             Shop by Category
           </div>
           <ul className="space-y-2 text-sm text-[#607987]">
-            {COLLECTIONS.map((col) => (
-              <li key={col.id}>
-                <Link
-                  to={`/catalog?category=${col.slug}`}
-                  className="hover:text-[#24B8B5] transition-colors"
-                >
-                  {col.title}
-                </Link>
-              </li>
-            ))}
+            {loadingCategories ? (
+              <li className="text-xs text-[#91A6B2]">Loading categories...</li>
+            ) : categoriesError ? (
+              <li className="text-xs text-rose-600">Unable to load categories</li>
+            ) : categories.length === 0 ? (
+              <li className="text-xs text-[#91A6B2]">No categories available</li>
+            ) : (
+              categories.map((col) => (
+                <li key={col.id}>
+                  <Link
+                    to={`/catalog?category=${col.slug}`}
+                    className="hover:text-[#24B8B5] transition-colors"
+                  >
+                    {col.title}
+                  </Link>
+                </li>
+              ))
+            )}
           </ul>
         </div>
 
@@ -76,6 +87,11 @@ export const Footer: React.FC = () => (
           </div>
           <ul className="space-y-2 text-sm text-[#607987]">
             <li>
+              <Link to="/admin/login" className="hover:text-[#24B8B5] font-medium transition-colors">
+                Administrator Portal
+              </Link>
+            </li>
+            <li>
               <Link to="/admin" className="hover:text-[#24B8B5] font-medium transition-colors">
                 Admin Analytics & n8n Console
               </Link>
@@ -96,4 +112,5 @@ export const Footer: React.FC = () => (
       </div>
     </div>
   </footer>
-);
+  );
+};

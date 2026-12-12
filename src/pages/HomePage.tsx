@@ -13,7 +13,6 @@ import {
   Sparkles,
   Volume2,
 } from 'lucide-react';
-import { COLLECTIONS } from '../data/catalog';
 import { useStore } from '../context/StoreContext';
 import { GlassBadge, GlassButton, GlassPanel, SectionHeading } from '../components/ui/GlassPrimitives';
 import { ProductCard } from '../components/product/ProductCard';
@@ -33,7 +32,18 @@ const HERO_FINISHES = [
 ];
 
 export const HomePage: React.FC = () => {
-  const { products, addToBag, setIsBagOpen } = useStore();
+  const {
+    products,
+    loadingProducts,
+    productsError,
+    refreshProducts,
+    categories,
+    loadingCategories,
+    categoriesError,
+    refreshCategories,
+    addToBag,
+    setIsBagOpen,
+  } = useStore();
   const navigate = useNavigate();
 
   const [heroMode, setHeroMode] = useState<'3d' | 'photo'>('3d');
@@ -49,6 +59,11 @@ export const HomePage: React.FC = () => {
   const stageParallaxY = useTransform(scrollYProgress, [0, 1], [0, 36]);
 
   const flagship = products[0];
+
+  const popularTabs = useMemo(
+    () => ['All', ...categories.map((c) => c.slug)] as ('All' | ProductCategory)[],
+    [categories]
+  );
 
   const popularPicks = useMemo(() => {
     const base = products.filter((p) => p.isTrending || p.isFeatured);
@@ -78,14 +93,71 @@ export const HomePage: React.FC = () => {
     return () => ctx.revert();
   }, []);
 
+  const bundleProducts = useMemo(
+    () =>
+      ['prod-vision-pro', 'prod-acoustics-max', 'prod-desk-monolith']
+        .map((id) => products.find((p) => p.id === id))
+        .filter((p): p is NonNullable<typeof p> => Boolean(p)),
+    [products]
+  );
+
+  const bundleTotal = useMemo(
+    () => bundleProducts.reduce((sum, p) => sum + p.price, 0),
+    [bundleProducts]
+  );
+
   const handleBundleAdd = async () => {
-    await addToBag('prod-vision-pro', 'glacier-silver', '512 GB', 1);
-    await addToBag('prod-acoustics-max', 'glacier-silver', undefined, 1);
-    await addToBag('prod-desk-monolith', 'glacier-silver', undefined, 1);
+    for (const prod of bundleProducts) {
+      await addToBag(prod.id, prod.finishes[0]?.id, prod.capacities?.[0], 1);
+    }
     setIsBagOpen(true);
   };
 
-  if (!flagship) return null;
+  if (loadingProducts && !flagship) {
+    return (
+      <div className="pt-28 sm:pt-32 pb-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-8">
+        <div className="liquid-glass rounded-[36px] h-[460px] animate-pulse" />
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="liquid-glass rounded-3xl h-64 animate-pulse" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (productsError && !flagship) {
+    return (
+      <div className="pt-32 pb-20 px-4 sm:px-6 max-w-xl mx-auto">
+        <div className="liquid-glass-elevated rounded-3xl p-8 text-center space-y-4">
+          <h1 className="text-2xl font-semibold text-[#18313F]">
+            Unable to load ShopSphere catalogue
+          </h1>
+          <p className="text-sm text-rose-700">{productsError}</p>
+          <div className="flex justify-center gap-3">
+            <GlassButton onClick={refreshProducts}>Retry Connection</GlassButton>
+            <GlassButton variant="glass" onClick={() => navigate('/catalog')}>
+              Open Explore Page
+            </GlassButton>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!flagship) {
+    return (
+      <div className="pt-32 pb-20 px-4 sm:px-6 max-w-xl mx-auto">
+        <div className="liquid-glass-elevated rounded-3xl p-8 text-center space-y-4">
+          <h1 className="text-2xl font-semibold text-[#18313F]">No Hardware Published Yet</h1>
+          <p className="text-sm text-[#607987]">
+            The ShopSphere catalogue currently has no active products.
+          </p>
+          <GlassButton onClick={refreshProducts}>Refresh Catalogue</GlassButton>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative">
@@ -301,49 +373,70 @@ export const HomePage: React.FC = () => {
           }
         />
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {COLLECTIONS.map((col, idx) => (
-            <motion.div
-              key={col.id}
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.2 }}
-              transition={{ duration: 0.45, delay: idx * 0.06 }}
-              whileHover={{ y: -5 }}
-              onClick={() => navigate(`/catalog?category=${col.slug}`)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') navigate(`/catalog?category=${col.slug}`);
-              }}
-              className="liquid-glass-card liquid-specular-sheen rounded-3xl overflow-hidden cursor-pointer group flex flex-col justify-between p-2.5"
-            >
-              <div className="relative h-48 rounded-2xl bg-[#164D59] overflow-hidden border border-[#A5D3E8]/35">
-                <img
-                  src={col.image}
-                  alt={col.title}
-                  loading="lazy"
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                />
-                <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-white/90 border border-white text-[#164D59] shadow-sm">
-                  {col.accentLabel}
-                </span>
-              </div>
-              <div className="p-3.5 pt-4 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-base font-semibold text-[#18313F] group-hover:text-[#24B8B5] transition-colors">
-                    {col.title}
-                  </h3>
-                  <ArrowRight className="h-4 w-4 text-[#91A6B2] group-hover:translate-x-1 group-hover:text-[#24B8B5] transition-all" />
+        {loadingCategories ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="liquid-glass rounded-3xl h-72 animate-pulse" />
+            ))}
+          </div>
+        ) : categoriesError ? (
+          <div className="liquid-glass rounded-3xl p-8 text-center space-y-3 border border-rose-500/25">
+            <p className="text-sm font-semibold text-rose-700">
+              Unable to load categories: {categoriesError}
+            </p>
+            <GlassButton size="sm" onClick={refreshCategories}>
+              Retry Categories
+            </GlassButton>
+          </div>
+        ) : categories.length === 0 ? (
+          <div className="liquid-glass rounded-3xl p-8 text-center text-sm text-[#607987]">
+            No hardware categories available right now.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {categories.map((col, idx) => (
+              <motion.div
+                key={col.id}
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.2 }}
+                transition={{ duration: 0.45, delay: idx * 0.06 }}
+                whileHover={{ y: -5 }}
+                onClick={() => navigate(`/catalog?category=${col.slug}`)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') navigate(`/catalog?category=${col.slug}`);
+                }}
+                className="liquid-glass-card liquid-specular-sheen rounded-3xl overflow-hidden cursor-pointer group flex flex-col justify-between p-2.5"
+              >
+                <div className="relative h-48 rounded-2xl bg-[#164D59] overflow-hidden border border-[#A5D3E8]/35">
+                  <img
+                    src={col.image}
+                    alt={col.title}
+                    loading="lazy"
+                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  />
+                  <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-white/90 border border-white text-[#164D59] shadow-sm">
+                    {col.accentLabel}
+                  </span>
                 </div>
-                <p className="text-xs text-[#24B8B5] font-semibold">{col.subtitle}</p>
-                <p className="text-xs text-[#607987] leading-relaxed line-clamp-2">
-                  {col.description}
-                </p>
-              </div>
-            </motion.div>
-          ))}
-        </div>
+                <div className="p-3.5 pt-4 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-semibold text-[#18313F] group-hover:text-[#24B8B5] transition-colors">
+                      {col.title}
+                    </h3>
+                    <ArrowRight className="h-4 w-4 text-[#91A6B2] group-hover:translate-x-1 group-hover:text-[#24B8B5] transition-all" />
+                  </div>
+                  <p className="text-xs text-[#24B8B5] font-semibold">{col.subtitle}</p>
+                  <p className="text-xs text-[#607987] leading-relaxed line-clamp-2">
+                    {col.description}
+                  </p>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* POPULAR PICKS GRID */}
@@ -354,25 +447,23 @@ export const HomePage: React.FC = () => {
           subtitle="Compare finishes, inspect interactive 3D hardware models, or add directly to your bag."
           action={
             <div className="flex flex-wrap gap-1.5 p-1 rounded-full liquid-glass-subtle">
-              {(['All', 'Spatial', 'Audio', 'Computing', 'Wearables', 'Home'] as const).map(
-                (cat) => {
-                  const active = activeCategory === cat;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setActiveCategory(cat)}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
-                        active
-                          ? 'bg-[#24B8B5] text-white shadow-sm'
-                          : 'text-[#607987] hover:text-[#18313F]'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  );
-                }
-              )}
+              {popularTabs.map((cat) => {
+                const active = activeCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setActiveCategory(cat)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                      active
+                        ? 'bg-[#24B8B5] text-white shadow-sm'
+                        : 'text-[#607987] hover:text-[#18313F]'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
             </div>
           }
         />
@@ -469,8 +560,12 @@ export const HomePage: React.FC = () => {
                 140W Thunderbolt 5 power delivery. Includes 2-year SphereCare+ India protection.
               </p>
               <div className="flex flex-wrap items-center gap-4 pt-1">
-                <GlassButton size="lg" onClick={handleBundleAdd}>
-                  Add Studio Bundle to Bag · {formatINR(178997)}
+                <GlassButton
+                  size="lg"
+                  disabled={bundleProducts.length === 0}
+                  onClick={handleBundleAdd}
+                >
+                  Add Studio Bundle to Bag · {formatINR(bundleTotal)}
                   <ArrowRight className="h-4 w-4" />
                 </GlassButton>
                 <div className="inline-flex items-center gap-2 text-xs font-medium text-[#164D59]">

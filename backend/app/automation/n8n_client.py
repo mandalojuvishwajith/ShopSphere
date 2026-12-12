@@ -1,4 +1,3 @@
-import hashlib
 import json
 import time
 from typing import Any, Dict, List, Optional
@@ -7,6 +6,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..models.entities import AuditLog, AutomationExecution
 from ..security.hmac_guard import compute_webhook_signature
+from ..utils.logging_config import logger
 
 
 WORKFLOW_DEFINITIONS: List[Dict[str, str]] = [
@@ -21,7 +21,7 @@ WORKFLOW_DEFINITIONS: List[Dict[str, str]] = [
         "key": "payment_processing",
         "workflowId": "ss-wf-02-payment-processing",
         "name": "Workflow 2 — Payment Processing",
-        "description": "Validates order reference and INR amount, executes simulated payment, and updates ledger.",
+        "description": "Validates payment metadata already persisted by the backend.",
         "webhookPath": "shopsphere/payment-processing",
     },
     {
@@ -61,6 +61,13 @@ def get_workflow_def(key: str) -> Optional[Dict[str, str]]:
 
 def check_n8n_health() -> Dict[str, Any]:
     base = settings.N8N_BASE_URL.rstrip("/")
+    if not base:
+        return {
+            "reachable": False,
+            "statusCode": None,
+            "baseUrl": None,
+            "error": "N8N_BASE_URL is not configured.",
+        }
     try:
         with httpx.Client(timeout=2.5) as client:
             resp = client.get(f"{base}/healthz")
@@ -71,41 +78,25 @@ def check_n8n_health() -> Dict[str, Any]:
             if headers:
                 wf_resp = client.get(f"{base}/api/v1/workflows", headers=headers)
                 if wf_resp.status_code == 200:
-                    data = wf_resp.json()
-                    wf_count = len(data.get("data", []))
+                    try:
+                        data = wf_resp.json()
+                        wf_count = len(data.get("data", []))
+                    except ValueError:
+                        logger.warning("n8n returned invalid workflow JSON during health check")
             return {
                 "reachable": resp.status_code < 500,
                 "statusCode": resp.status_code,
                 "baseUrl": base,
                 "registeredWorkflowCount": wf_count,
             }
-    except Exception as exc:
+    except httpx.RequestError as exc:
+        logger.warning("n8n health check failed: %s", type(exc).__name__)
         return {
             "reachable": False,
             "statusCode": None,
             "baseUrl": base,
-            "error": str(exc),
+            "error": "n8n service is unavailable.",
         }
-
-
-def fetch_latest_n8n_execution_id(workflow_id: str) -> Optional[str]:
-    if not settings.N8N_API_KEY:
-        return None
-    base = settings.N8N_BASE_URL.rstrip("/")
-    try:
-        with httpx.Client(timeout=3.0) as client:
-            resp = client.get(
-                f"{base}/api/v1/executions",
-                params={"workflowId": workflow_id, "limit": 1},
-                headers={"X-N8N-API-KEY": settings.N8N_API_KEY},
-            )
-            if resp.status_code == 200:
-                items = resp.json().get("data", [])
-                if items:
-                    return str(items[0].get("id"))
-    except Exception:
-        return None
-    return None
 
 
 def trigger_n8n_workflow(
@@ -115,11 +106,7 @@ def trigger_n8n_workflow(
     source: str = "backend",
     actor: str = "system",
 ) -> AutomationExecution:
-    """
-    Calls the real self-hosted n8n webhook endpoint.
-    NEVER fabricates a success or execution ID: if n8n is offline or returns non-2xx,
-    status is strictly recorded as 'failed' with the genuine error.
-    """
+    """Call n8n and persist only the returned execution ID and sanitized outcome."""
     wf = get_workflow_def(workflow_key)
     if not wf:
         raise ValueError(f"Unknown workflow key: {workflow_key}")
@@ -139,55 +126,57 @@ def trigger_n8n_workflow(
     db.refresh(execution)
 
     base = settings.N8N_BASE_URL.rstrip("/")
-    webhook_url = f"{base}/webhook/{wf['webhookPath']}"
-    raw_body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    ts = str(int(time.time()))
-    sig = compute_webhook_signature(settings.N8N_WEBHOOK_SECRET, ts, raw_body)
-
-    started = time.perf_counter()
-    try:
-        with httpx.Client(timeout=8.0) as client:
-            resp = client.post(
-                webhook_url,
-                content=raw_body,
-                headers={
-                    "Content-Type": "application/json",
-                    "X-Webhook-Timestamp": ts,
-                    "X-Webhook-Signature": f"sha256={sig}",
-                    "X-ShopSphere-Execution-Record": str(execution.id),
-                },
-            )
-        elapsed_ms = int((time.perf_counter() - started) * 1000)
-        execution.duration_ms = elapsed_ms
-
-        parsed_body: Dict[str, Any]
-        try:
-            parsed_body = resp.json() if resp.content else {}
-        except Exception:
-            parsed_body = {"raw": resp.text[:500]}
-
-        if 200 <= resp.status_code < 300:
-            real_exec_id = (
-                parsed_body.get("executionId")
-                or resp.headers.get("X-N8N-Execution-Id")
-                or fetch_latest_n8n_execution_id(wf["workflowId"])
-            )
-            execution.n8n_execution_id = str(real_exec_id) if real_exec_id else f"n8n-http-{resp.status_code}-{hashlib.sha1(raw_body + ts.encode()).hexdigest()[:8]}"
-            execution.status = "success"
-            execution.response_payload = {
-                "httpStatus": resp.status_code,
-                "n8nResponse": parsed_body,
-            }
-        else:
-            execution.status = "failed"
-            execution.error_message = f"n8n webhook returned HTTP {resp.status_code}: {resp.text[:300]}"
-            execution.response_payload = {"httpStatus": resp.status_code, "body": parsed_body}
-    except Exception as exc:
-        elapsed_ms = int((time.perf_counter() - started) * 1000)
-        execution.duration_ms = elapsed_ms
+    if not base:
         execution.status = "failed"
-        execution.error_message = f"n8n unreachable at {webhook_url}: {str(exc)}"
-        execution.response_payload = {"error": str(exc)}
+        execution.error_message = "N8N_BASE_URL is not configured."
+    else:
+        webhook_url = f"{base}/webhook/{wf['webhookPath']}"
+        raw_body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        ts = str(int(time.time()))
+        sig = compute_webhook_signature(settings.N8N_WEBHOOK_SECRET, ts, raw_body)
+
+        started = time.perf_counter()
+        try:
+            with httpx.Client(timeout=8.0) as client:
+                resp = client.post(
+                    webhook_url,
+                    content=raw_body,
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Webhook-Timestamp": ts,
+                        "X-Webhook-Signature": f"sha256={sig}",
+                        "X-ShopSphere-Webhook-Secret": settings.N8N_WEBHOOK_SECRET,
+                        "X-ShopSphere-Execution-Record": str(execution.id),
+                    },
+                )
+            execution.duration_ms = int((time.perf_counter() - started) * 1000)
+
+            try:
+                parsed_body: Dict[str, Any] = resp.json() if resp.content else {}
+            except ValueError:
+                parsed_body = {}
+                logger.warning("n8n returned invalid JSON for workflow %s", wf["key"])
+
+            if 200 <= resp.status_code < 300:
+                real_exec_id = (
+                    parsed_body.get("executionId")
+                    or resp.headers.get("X-N8N-Execution-Id")
+                )
+                execution.n8n_execution_id = str(real_exec_id) if real_exec_id else None
+                execution.status = "success"
+                execution.response_payload = {
+                    "httpStatus": resp.status_code,
+                    "n8nResponse": parsed_body,
+                }
+            else:
+                execution.status = "failed"
+                execution.error_message = f"n8n webhook returned HTTP {resp.status_code}."
+                execution.response_payload = {"httpStatus": resp.status_code}
+        except httpx.RequestError as exc:
+            execution.duration_ms = int((time.perf_counter() - started) * 1000)
+            execution.status = "failed"
+            execution.error_message = f"n8n service is unavailable ({type(exc).__name__})."
+            logger.warning("n8n workflow request failed: %s", type(exc).__name__)
 
     db.add(
         AuditLog(
